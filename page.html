@@ -1,0 +1,225 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src '__HASH__'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Artery</title>
+<style>
+:root{--bg:#fcfcfc;--panel:#f6f6f6;--hover:#f0f0f0;--sel:#e8e8e8;--line:#d9d9d9;--mut:#646464;--fg:#202020;--acc:#0d74ce;--moved:#8c929e;--light:#08687f;--rework:#bf8600;--edit:#8e66f1;--new:#669f65;--del:#a60602;color-scheme:light}
+[data-theme=dark]{--bg:#111;--panel:#191919;--hover:#222;--sel:#2a2a2a;--line:#3a3a3a;--mut:#b4b4b4;--fg:#eee;--acc:#70b8ff;--moved:#747a87;--light:#5ed7fe;--rework:#faad00;--edit:#b98cff;--new:#b5e6aa;--del:#e0603a;color-scheme:dark}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--fg);font:400 14px/20px system-ui,sans-serif}
+button{font:inherit;color:inherit;background:none;border:1px solid transparent;border-radius:3px;padding:4px 8px;min-height:28px;cursor:pointer;text-align:left}
+button:hover{background:var(--hover)}button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button:disabled{opacity:.35;cursor:default}
+.b{border-color:var(--line)}.sm{font-size:12px;line-height:16px;font-weight:500}.mut{color:var(--mut)}
+header{display:flex;gap:16px;align-items:center;padding:8px 24px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header .sp{flex:1}h1{font-size:14px;line-height:20px;font-weight:600;margin:0}
+.seg{display:flex;border:1px solid var(--line);border-radius:3px}.seg button{border-radius:0}.seg [aria-pressed=true]{background:var(--sel);font-weight:600}
+main{flex:1;min-height:0;display:flex;flex-direction:column}
+#map{padding:16px 24px;border-bottom:1px solid var(--line);flex:none;max-height:58%;overflow:auto}
+body:not(.open) #map{max-height:none;flex:0 1 auto}#detail{flex:1;min-height:0;overflow:auto;padding:16px 24px 40px}
+.top:empty{display:none}.top.solo{grid-template-columns:minmax(0,1fr)}.top{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:16px;margin-bottom:16px}
+.first{border:2px solid var(--fg);border-radius:6px;padding:12px 16px;width:100%}
+.first b{display:block;font-size:20px;line-height:28px;font-weight:600;margin:4px 0}
+.second{display:flex;flex-direction:column;gap:4px;justify-content:center}.second button{width:100%}
+.on{background:var(--sel)!important;box-shadow:inset 2px 0 var(--acc)}
+svg{display:block;width:100%}svg text{fill:var(--fg);font:500 12px system-ui}svg .mut{fill:var(--mut)}#s.has g.p:not(:has(.lit)) .lab{opacity:.4}.lab{paint-order:stroke;stroke:var(--bg);stroke-width:3px;stroke-opacity:.7;stroke-linejoin:round}
+.rib{cursor:pointer;transition:opacity .1s;fill-opacity:.42;stroke-width:1}.rib.moved{fill-opacity:.28}
+.moved{fill:var(--moved);stroke:var(--moved)}.light{fill:var(--light);stroke:var(--light)}.rework{fill:var(--rework);stroke:var(--rework)}.edit{fill:var(--edit);stroke:var(--edit)}.new{fill:var(--new);stroke:var(--new)}.gone{fill:var(--del);stroke:var(--del)}.names,.stays{fill:var(--moved);stroke:var(--moved)}
+g.p{cursor:pointer}#s:has(g.p:hover) .rib,#s.has .rib{opacity:.3}#s g.p:hover .rib,#s .rib.lit{opacity:1}#s .rib.lit{stroke-width:2}
+#s .rib.done{fill-opacity:.06}.bar{fill:var(--mut)}
+.dh{display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap}.dh h2{font-size:14px;line-height:20px;font-weight:600;margin:0;flex:1;min-width:180px}
+.note{max-width:66ch;line-height:21px;margin:0 0 16px}.note strong{font-weight:600}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 48px minmax(0,1fr);margin-bottom:24px}
+.row>svg{height:100%;width:48px}.card{border:1px solid var(--line);border-radius:6px;overflow:hidden;align-self:start}
+.card .h{padding:4px 8px;border-bottom:1px solid var(--line);background:var(--panel);display:flex;gap:8px}
+pre{margin:0;overflow-x:auto;font:13px/20px ui-monospace,Menlo,monospace;tab-size:3}pre div{padding:0 8px;min-width:max-content}pre i{display:inline-block;width:6ch;color:var(--mut);font-style:normal;user-select:none;white-space:pre}
+.ca{background:color-mix(in srgb,var(--del) 20%,transparent)}.cb{background:color-mix(in srgb,var(--new) 26%,transparent)}
+.chg{background:color-mix(in srgb,var(--rework) 8%,transparent)}pre b{font-weight:inherit;border-radius:2px}.ca b,.chg b.x{background:color-mix(in srgb,var(--del) 30%,transparent)}.chg b.y{background:color-mix(in srgb,var(--new) 38%,transparent)}.name b{text-decoration:underline dotted var(--mut);text-underline-offset:3px}
+pre .fold{display:block;width:100%;border-radius:0;background:var(--panel);color:var(--mut);font:12px/20px system-ui;min-height:24px;padding:2px 8px}pre .fold:hover{background:var(--hover)}pre div.in{padding:0}
+a{color:inherit;text-underline-offset:2px}.card .h a{text-decoration:none}.card .h a:hover{text-decoration:underline}
+.row.one{grid-template-columns:minmax(0,1fr)}.it{margin-bottom:8px}.it .note{margin-bottom:8px}code{font:13px ui-monospace,Menlo,monospace;background:var(--sel);border-radius:3px;padding:1px 4px}
+details{margin-bottom:8px}summary{cursor:pointer;padding:4px 0;border-radius:3px}summary:hover{background:var(--hover)}details>.it,details>.row{margin-top:8px}
+.list{display:flex;flex-direction:column;max-width:900px}.list button{display:flex;gap:12px}.list .n{margin-left:auto;white-space:nowrap}.list span:first-child{overflow-wrap:anywhere}
+.tt{display:grid;grid-template-columns:minmax(0,1fr) 96px minmax(0,1fr)}.tt>svg{height:100%;width:96px}.tt .card button,.tt .card .m{display:flex;gap:8px;width:100%;padding:4px 8px;min-height:28px;border-radius:0}.tt .off{color:var(--mut)}.tt .m .to,.tt button .to{margin-left:auto;text-align:right;color:var(--mut);font-size:12px}.tt .h{display:block}.tt .mm{font:13px/20px ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.kt{display:block;margin-bottom:4px}.dot{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}
+#kept:empty{display:none}#kept{display:flex;gap:4px;align-items:center;padding:4px 24px;border-bottom:1px solid var(--line);min-height:37px;flex-wrap:wrap}#kept span.k{border:1px solid var(--line);border-radius:3px;display:inline-flex}
+#chip{margin-left:auto;border-color:var(--acc);color:var(--acc)}
+footer{border-top:1px solid var(--line);padding:4px 24px;display:flex;gap:16px;color:var(--mut);flex-wrap:wrap}kbd{font:inherit;border:1px solid var(--line);border-radius:3px;padding:0 4px;color:var(--fg)}
+#af{border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin-bottom:16px;max-width:66ch}#aq{width:100%;min-height:88px;resize:vertical;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:3px;padding:4px 8px;min-width:0}#aq:focus{outline:2px solid var(--acc)}.legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;margin-bottom:12px}#key .kk{margin-right:16px;white-space:nowrap}#also:empty{display:none}#also button{margin-right:4px}#back2{display:none}
+@media(max-width:700px){.top.solo{grid-template-columns:1fr}header,#map,#detail,#kept,footer{padding-left:12px;padding-right:12px}.top{grid-template-columns:1fr}body[data-pane=map] #detail,body[data-pane=detail] #map{display:none}#map{max-height:none;flex:1}#back2{display:inline-block}.dh h2{order:1;flex-basis:100%}.row,.tt{grid-template-columns:minmax(0,1fr);gap:4px}.tt>svg{display:none}.row>svg{width:100%;height:20px}footer{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.fold span::before{content:'Show '}.fold[aria-expanded=true] span::before{content:'Hide '}
+</style></head><body data-pane="map">
+<header><h1 id="title"></h1><span class="sm mut" id="facts"></span><span class="sp"></span><span class="sm mut" id="prog" aria-live="polite"></span><div class="seg" id="modes" role="group" aria-label="Map"></div><button class="b sm" id="theme">Light / dark</button></header>
+<main><section id="map" aria-label="Map"><div class="top" id="top"></div><div class="legend sm mut"><div id="key"></div><div id="also"></div></div><svg id="s" role="group" aria-label="Where code went"></svg></section>
+<div id="kept"></div><section id="detail" aria-label="Detail"></section></main>
+<footer class="sm"><span><kbd>[</kbd> <kbd>]</kbd> back, forward</span><span><kbd>k</kbd> keep</span><span><kbd>r</kbd> mark reviewed</span><span><kbd>Esc</kbd> clear</span></footer>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+const D=JSON.parse(document.getElementById('data').textContent);
+const $=id=>document.getElementById(id);
+const E=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const text=s=>E(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/\n/g,'<br>');
+const KN={moved:'Moved',light:'Lightly changed',rework:'Reworked',edit:'Edited',new:'New',gone:'Deleted',names:'Only names, imports or comments',stays:'Not changed'};
+const DRAWN=['moved','light','rework','edit','new','gone'];
+const base=p=>p.split('/').pop(),dir=p=>p.split('/').slice(0,-1).join('/');
+const many=(n,w)=>n+' '+w+(n===1?'':'s');
+const count=g=>`${g.l} removed, ${g.r} added`;
+const hash=s=>{let h=5381;for(let i=0;i<s.length;i++)h=(h*33^s.charCodeAt(i))>>>0;return h.toString(36)};
+const I=D.items,T=D.types,G=Object.fromEntries(D.groups.map(g=>[g.id,g]));
+
+// ----- views: everything that can open below the map -----
+const V={};
+const MODES={files:D.groups.filter(g=>!g.test),tests:D.groups.filter(g=>g.test)};
+const shown={},rest={},quiet={};
+const gname=g=>g.a===g.b?base(g.b):g.a&&g.b?base(g.a)+' to '+base(g.b):base(g.a||g.b);
+for(const m in MODES){
+ const real=MODES[m].filter(g=>!g.quiet),moved=real.filter(g=>g.moved),other=real.filter(g=>!g.moved);
+ shown[m]=[...moved,...other.slice(0,Math.max(0,12-moved.length))];
+ rest[m]=real.filter(g=>!shown[m].includes(g));quiet[m]=MODES[m].filter(g=>g.quiet);
+ real.forEach(g=>V[g.id]={t:gname(g),n:'',items:g.items,lit:g.items,mode:m});
+ if(rest[m].length)V['more:'+m]={t:'Smaller edits',n:'These files have real edits that are too small to draw.',list:rest[m].map(g=>g.id),mode:m};
+ if(quiet[m].length)V['names:'+m]={t:'Only names, imports or comments',n:'Nothing else changed in these files.',closed:quiet[m],mode:m};
+}
+if(D.empty.length)V.empty={t:'No text to compare',n:'These files were renamed, are binary, are empty, or only changed permissions.',paths:D.empty,mode:'files'};
+for(const id in I){const i=I[id];V['i:'+id]={t:/^(edit|new|gone|look):/.test(id)?i.label+' in '+base((i.blocks[0]||i.quiet[0]||{a:{p:''}}).b?.p||(i.blocks[0]||i.quiet[0])?.a?.p||''):i.label,n:'',items:[id],lit:[id]}}
+D.look.forEach(l=>V[l.id]={t:l.title,n:l.text,items:l.items,lit:l.lit});
+const tflow=[];
+if(T){
+ const by={};const put=(a,b,kind,name,code)=>{const k='t:'+(a||'')+'>'+(b||'');by[k]=by[k]||{id:k,a,b,parts:{}};const q=by[k].parts[kind]=by[k].parts[kind]||{n:[],ids:[]};q.n.push(name);q.ids.push(...code)};
+ T.links.forEach(([a,i,b,j,k,c])=>put(a,b,k,T.new[b].rows[j][0],c));
+ const from=new Set(T.links.map(l=>l[0]+':'+l[1])),to=new Set(T.links.map(l=>l[2]+':'+l[3]));
+ for(const b in T.new)T.new[b].rows.forEach((r,j)=>to.has(b+':'+j)||put(null,b,'new',r[0],[T.new[b].code[j]]));
+ for(const a in T.old)T.old[a].rows.forEach((r,i)=>from.has(a+':'+i)||put(a,null,'gone',r[0],[T.old[a].code[i]]));
+ Object.values(by).forEach(f=>{tflow.push(f);const x=f.a&&T.old[f.a].name,y=f.b&&T.new[f.b].name;
+  V[f.id]={t:x&&y?(x===y?x:x+' to '+y):x?'Dropped from '+x:'New on '+y,n:T.notes[(f.a||'')+'>'+(f.b||'')]||'',type:f,mode:'types'}});
+}
+
+// ----- what this reader has done, kept per change; a tick goes away when the code under it changes -----
+const need=[...D.look.map(l=>l.id),...D.groups.filter(g=>!g.quiet).map(g=>g.id),...['names:files','names:tests'].filter(k=>V[k])];
+const steps=m=>[...(m==='files'?D.look.map(l=>l.id):[]),...shown[m].map(g=>g.id),...['more:'+m,'names:'+m].filter(k=>V[k])];
+const parts=k=>V[k].list||(need.includes(k)?[k]:[]),isDone=k=>parts(k).length>0&&parts(k).every(x=>done.has(x));
+const sig={};need.forEach(k=>{const v=V[k],ids=v.items||v.closed.flatMap(g=>g.items);sig[k]=hash(v.t+v.n+JSON.stringify(ids.map(i=>[I[i].blocks,I[i].quiet])))});
+const KEY='artery:'+(D.link.url||D.title);
+let done=new Set(),kept=[];
+try{const s=JSON.parse(localStorage.getItem(KEY)||'{}');need.forEach(k=>(s.done||{})[k]===sig[k]&&done.add(k));kept=(s.kept||[]).filter(k=>V[k])}catch(e){}
+const store=()=>{try{localStorage.setItem(KEY,JSON.stringify({done:Object.fromEntries([...done].map(k=>[k,sig[k]])),kept}))}catch(e){}};
+
+let mode=shown.files.length||!shown.tests.length?'files':'tests',hist=[],at=-1,clr=false;
+const cur=()=>at<0||clr?null:hist[at].id;
+
+// ----- map -----
+function flows(){
+ if(mode==='types')return tflow.map(f=>({id:f.id,a:f.a,b:f.b,parts:Object.entries(f.parts).map(([k,q])=>({k,l:f.a?q.n.length:0,r:f.b?q.n.length:0,n:q.n.join(', '),ids:q.ids}))}));
+ return shown[mode].map(g=>({id:g.id,a:g.a,b:g.b,parts:g.items.filter(i=>I[i].kind!=='names').map(i=>({k:I[i].kind,l:I[i].l,r:I[i].r,n:I[i].label,ids:[i]}))}));
+}
+function draw(){
+ const s=$('s'),W=s.clientWidth||900,narrow=W<620,nw=narrow?Math.min(130,W*.27):Math.min(250,W*.24),x1=nw,x2=W-nw,F=flows(),L=new Map(),R=new Map();
+ const add=(M,k,v)=>{const o=M.get(k)||{k,v:0,q:[]};M.set(k,o);o.v+=v;return o};
+ const Q=[];F.forEach(p=>p.parts.forEach(q=>{q.p=p;if(p.a&&(q.l||p.b))q.A=add(L,p.a,q.l);if(p.b&&(q.r||p.a))q.B=add(R,p.b,q.r);if(q.A)q.A.q.push(q);if(q.B)q.B.q.push(q);Q.push(q)}));
+ const left=[...L.values()].sort((x,y)=>!x.q.some(q=>q.B)-!y.q.some(q=>q.B)||y.v-x.v);left.forEach((o,i)=>o.i=i);
+ const pull=o=>{const c=o.q.filter(q=>q.A);return c.length?c.reduce((n,q)=>n+q.A.i*(q.r+1),0)/c.reduce((n,q)=>n+q.r+1,0):1e6};
+ const right=[...R.values()].sort((x,y)=>pull(x)-pull(y)||y.v-x.v);right.forEach((o,i)=>o.i=i);
+ const room=Math.floor((x2-x1)*.6/6.6),names=[...left,...right].map(o=>base(o.k)),slot=32,gap=8,small=2.5,H0=Math.max(170,Math.min(320,innerHeight*.27)),rows=Math.max(left.length,right.length);
+ const sum=X=>X.reduce((n,o)=>n+o.v,0),u=Math.min(mode==='types'?14:3,Math.max(.02,(Math.max(H0,rows*(slot+gap))-rows*gap)/Math.max(1,sum(left),sum(right))));
+ const place=(X,side,other)=>{let y=4;X.forEach(o=>{o.y=y;let h=0;o.q.sort((a,b)=>(a[other]?a[other].i:1e6)-(b[other]?b[other].i:1e6)||DRAWN.indexOf(a.k)-DRAWN.indexOf(b.k));
+  o.q.forEach(q=>{const n=side==='A'?q.l:q.r,t=Math.max(small,n*u);q['y'+side]=y+h;q['h'+side]=t;h+=t+1});o.h=h-1;y+=Math.max(o.h,slot)+gap});return y};
+ const H=Math.max(place(left,'A','B'),place(right,'B','A'),40);
+ s.setAttribute('viewBox',`0 0 ${W} ${H}`);s.style.height=H+'px';
+ const c=cur(),hi=new Set((V[c]||{}).lit||[]),lit=q=>q.p.id===c||q.ids.some(i=>hi.has(i));
+ s.classList.toggle('has',!!c&&Q.some(lit));
+ let h='';
+ F.forEach(p=>{h+=`<g class="p" data-go="${E(p.id)}" tabindex="0" role="button" aria-label="${E(V[p.id].t)}">`;const tags=[];
+  p.parts.forEach(q=>{let d;const m=(x1+x2)/2,a=x1+6,b=x2-6;
+   if(q.A&&q.B)d=`M${a},${q.yA}C${m},${q.yA} ${m},${q.yB} ${b},${q.yB}V${q.yB+q.hB}C${m},${q.yB+q.hB} ${m},${q.yA+q.hA} ${a},${q.yA+q.hA}Z`;
+   else if(q.B)d=`M${b-44},${q.yB+q.hB/2}L${b},${q.yB}V${q.yB+q.hB}Z`;
+   else if(q.A)d=`M${a+44},${q.yA+q.hA/2}L${a},${q.yA}V${q.yA+q.hA}Z`;else return;
+   h+=`<path class="rib ${q.k} ${lit(q)?'lit':''} ${done.has(p.id)?'done':''}" d="${d}"><title>${E(q.n)} - ${KN[q.k]}${mode==='types'?'':`, ${q.l} removed, ${q.r} added`}</title></path>`;
+   if(q.A&&q.B&&q.hB>=14&&!narrow)tags.push([q.yB+q.hB/2+4,q.n.length>room?q.n.slice(0,room-3)+'...':q.n])});
+  tags.forEach(([y,n])=>h+=`<text class="lab" x="${x2-14}" y="${y}" text-anchor="end">${E(n)}</text>`);h+='</g>'});
+ const chars=Math.floor((nw-12)/6.6),fit=t=>t.length<=chars?t:t.slice(0,chars-3)+'...';
+ const under=(n,d,type,same)=>{if(!d)return n;if(type)return narrow?n:n+', '+d;if(narrow)return same?fit(base(d)):n;let q=d.split('/');while(q.length>1&&(n+', '+q.join('/')).length>chars)q.shift();return fit(n+', '+q.join('/'))};
+ const node=(o,x,tx,anchor,side)=>{const type=mode==='types'&&T[side][o.k],name=type?type.name:base(o.k),n=many(o.v,type?'member':'line'),d=type?type.kind:dir(o.k);
+  h+=`<rect class="bar" x="${x}" y="${o.y}" width="4" height="${o.h}"/><g><title>${E(type?type.name:o.k)}</title><text x="${tx}" y="${o.y+12}" text-anchor="${anchor}">${E(fit(name))}</text><text class="mut" x="${tx}" y="${o.y+27}" text-anchor="${anchor}">${E(under(n,d,type,names.some((x,i)=>x===base(o.k)&&[...left,...right][i].k!==o.k)))}</text></g>`};
+ left.forEach(o=>node(o,x1,x1-8,'end','old'));right.forEach(o=>node(o,x2-4,x2+8,'start','new'));
+ s.innerHTML=h;
+ $('key').innerHTML=DRAWN.filter(k=>Q.some(q=>q.k===k)).map(k=>`<span class="kk"><span class="dot" style="background:var(--${k==='gone'?'del':k})"></span>${KN[k]}</span>`).join('')+`<span class="kk">Width is the number of ${mode==='types'?'members':'changed lines'}</span>`;
+ const b=(id,t)=>V[id]&&V[id].mode===mode?`<button class="sm b ${c===id?'on':''}" data-go="${id}">${t}${isDone(id)?', reviewed':''}</button>`:'',S=X=>X.reduce((n,g)=>n+g.l+g.r,0);
+ const also=mode==='types'?'':b('more:'+mode,`${many(rest[mode].length,'smaller edit')}, ${many(S(rest[mode]),'line')}`)+b('names:'+mode,`${many(quiet[mode].length,'file')} with only names, imports or comments, ${many(S(quiet[mode]),'line')}`)+b('empty',`${many(D.empty.length,'file')} with no text to compare`);
+ $('also').innerHTML=also&&'Not drawn: '+also;
+}
+
+// ----- detail -----
+const commit=side=>side==='a'?D.base:D.head;
+function where(x,side){const L=x.L,r=L[0][0]+(L.length>1?'-'+L[L.length-1][0]:'');return[x.p,r,D.web&&commit(side)?`${D.web}/blob/${commit(side)}/${x.p.split('/').map(encodeURIComponent).join('/')}?plain=1#L${L[0][0]}-L${L[L.length-1][0]}`:'']}
+function card(x,side,folds){
+ const [p,r,url]=where(x,side),sign={del:'-',add:'+',chg:'~'},cls={del:'ca',add:'cb'};
+ const line=([n,s,t])=>`<div class="${cls[s]||s}"><i>${String(n).padStart(4)}${sign[s]||' '}</i>${t.map(([c,v])=>c&&s!=='add'&&s!=='del'?`<b class="${side==='a'?'x':'y'}">${E(v)}</b>`:E(v)).join('')||' '}</div>`;
+ let h='',k=0;folds.forEach((f,n)=>{const [a,b]=side==='a'?[f[0],f[1]]:[f[2],f[3]];h+=x.L.slice(k,a).map(line).join('')+`<button class="fold" data-f="${n}" aria-expanded="false"><span></span>${b-a+1} matching lines</button><div class="in" data-in="${n}" hidden>${x.L.slice(a,b+1).map(line).join('')}</div>`;k=b+1});
+ h+=x.L.slice(k).map(line).join('');
+ return`<div class="card"><div class="h sm">${url?`<a href="${E(url)}" target="_blank" rel="noopener">${E(p)}</a>`:`<span>${E(p)}</span>`}<span class="mut">${side==='a'?'before':'after'}, ${r}</span></div><pre>${h}</pre></div>`}
+const blockHTML=(b,k)=>b.a&&b.b?`<div class="row" data-k="${k}">${card(b.a,'a',b.folds)}<svg preserveAspectRatio="none" aria-hidden="true"></svg>${card(b.b,'b',b.folds)}</div>`:`<div class="row one">${card(b.a||b.b,b.a?'a':'b',[])}</div>`;
+function itemHTML(id,only){const i=I[id],q=i.quiet.length?`<details${i.blocks.length?'':' open'}><summary class="sm mut">Names, imports and comments, ${many(i.quiet.length,'place')}</summary>${i.quiet.map(b=>blockHTML(b,'names')).join('')}</details>`:'';
+ return`<div class="it"><span class="kt sm"><span class="dot" style="background:var(--${{gone:'del',names:'moved',stays:'moved'}[i.kind]||i.kind})"></span>${E(i.label)} <span class="mut">${KN[i.kind]===i.label?'':KN[i.kind]}${i.l+i.r?`${KN[i.kind]===i.label?'':', '}${count(i)}`:''}</span></span>${i.note?`<p class="note">${text(i.note)}</p>`:''}${i.blocks.map(b=>blockHTML(b,i.kind)).join('')}${q}</div>`}
+const listHTML=ids=>`<div class="list">${ids.map(id=>`<button data-go="${E(id)}"><span>${E(G[id].b||G[id].a)}</span><span class="n sm mut">${done.has(id)?'Reviewed, ':''}${count(G[id])}</span></button>`).join('')}</div>`;
+function typeHTML(f){
+ const one=(side,id,other)=>{const t=T[side][id];
+  return`<div class="card"><div class="h"><strong>${E(t.name)}</strong> <span class="sm mut">${E(t.kind)}, ${side==='old'?'before':'after'}</span>${t.does?`<div class="sm mut">${text(t.does)}</div>`:''}</div>${t.rows.map((r,i)=>{
+   const links=T.links.filter(l=>side==='old'?l[0]===id&&l[1]===i:l[2]===id&&l[3]===i),mine=links.some(l=>(side==='old'?l[2]:l[0])===other)||(!other&&!links.length);
+   const to=mine?r[1]:links.length?(side==='old'?'to ':'from ')+[...new Set(links.map(l=>side==='old'?T.new[l[2]].name:T.old[l[0]].name))].join(', '):side==='old'?'dropped':'new';
+   const tag=t.code[i]?'button':'div';return`<${tag} class="${tag==='div'?'m ':''}${mine?'':'off'}" data-r="${i}"${t.code[i]?` data-go="${E('i:'+t.code[i])}"`:''}><span class="mm">${E(r[0])}</span><span class="to">${text(to)}</span></${tag}>`}).join('')}</div>`};
+ return`<div class="tt ${f.a&&f.b?'':'row one'}">${f.a?one('old',f.a,f.b):''}${f.a&&f.b?'<svg aria-hidden="true"></svg>':''}${f.b?one('new',f.b,f.a):''}</div><p class="sm mut">Click a member to see its code.</p>`}
+function joins(){
+ document.querySelectorAll('#detail .row:not(.one):not(.tt)').forEach(r=>{const [a,s,b]=r.children;if(!r.clientHeight)return;
+  if(innerWidth<=700){s.setAttribute('viewBox','0 0 10 10');s.innerHTML=`<rect class="rib ${r.dataset.k}" x="1" width="8" height="10" style="cursor:default;stroke:none"/>`;return}
+  const h=r.clientHeight,A=a.clientHeight,B=b.clientHeight;s.setAttribute('viewBox',`0 0 48 ${h}`);s.innerHTML=`<path class="rib ${r.dataset.k}" style="cursor:default" d="M0,0H48V${B}C24,${B} 24,${A} 0,${A}Z"/>`});
+ const t=document.querySelector('#detail .tt>svg');if(!t||innerWidth<=700)return;
+ const v=V[cur()].type,box=t.parentNode,[a,,b]=box.children,top=box.getBoundingClientRect().top,mid=(c,i)=>{const r=c.querySelector(`[data-r="${i}"]`).getBoundingClientRect();return[r.top-top+3,r.bottom-top-3]};
+ t.setAttribute('viewBox',`0 0 96 ${box.clientHeight}`);t.innerHTML=T.links.filter(l=>l[0]===v.a&&l[2]===v.b).map(l=>{const [y,z]=mid(a,l[1]),[p,q]=mid(b,l[3]);return`<path class="rib ${l[4]}" style="cursor:default" d="M0,${y}C48,${y} 48,${p} 96,${p}V${q}C48,${q} 48,${z} 0,${z}Z"/>`}).join('');
+}
+function refs(v){const ids=v.items||(v.type?[...new Set(T.links.filter(l=>l[0]===v.type.a&&l[2]===v.type.b).flatMap(l=>l[5]))]:[]),out=[];
+ ids.forEach(i=>I[i].blocks.forEach(b=>['a','b'].forEach(k=>{if(b[k]){const [p,r]=where(b[k],k);out.push(`${p}:${r} (${k==='a'?'before':'after'})`)}})));return out}
+function detail(){
+ const id=cur(),d=$('detail');if(!id){d.innerHTML=`<p class="note mut">Click ${D.look.length?'a sentence or a ribbon':'a ribbon'}. Its code opens here and the map stays put.</p>`;return}
+ const v=V[id];
+ d.innerHTML=`<div class="dh"><button class="b" id="back2">&lt; Map</button><button class="b" id="bk" aria-label="Back" ${at<1?'disabled':''}>&larr;</button><button class="b" id="fw" aria-label="Forward" ${at>=hist.length-1?'disabled':''}>&rarr;</button><h2 tabindex="-1">${E(v.t)}</h2><button class="b" id="ask" aria-expanded="false">Ask about this</button><button class="b" id="kp">${kept.includes(id)?'Kept':'Keep'}</button>${parts(id).length?`<button class="b" id="rv">${rv(id)}</button>`:''}</div>`
+ +`<div id="af" hidden><label class="sm" for="aq">Copy this into your chat and add your question</label><textarea id="aq" spellcheck="false"></textarea><button class="b" id="cp">Copy</button> <span class="sm mut" id="as" aria-live="polite"></span></div>`
+ +(v.n?`<p class="note">${text(v.n)}</p>`:'')+(v.type?typeHTML(v.type):v.list?listHTML(v.list):v.paths?`<div class="list">${v.paths.map(p=>`<span>${E(p)}</span>`).join('')}</div>`:v.closed?v.closed.map((g,n)=>`<details data-late="${n}"><summary>${E(g.b||g.a)} <span class="sm mut">${count(g)}</span></summary></details>`).join(''):v.items.map(i=>itemHTML(i)).join(''));
+ joins();
+ d.querySelectorAll('details').forEach(x=>x.ontoggle=()=>{if(x.open&&x.dataset.late&&!x.dataset.full){x.dataset.full=1;x.insertAdjacentHTML('beforeend',v.closed[x.dataset.late].items.map(i=>itemHTML(i)).join(''))}joins()});
+ $('back2').onclick=()=>pane('map');$('bk').onclick=()=>step(-1);$('fw').onclick=()=>step(1);$('kp').onclick=keep;if($('rv'))$('rv').onclick=rev;
+ $('ask').onclick=()=>{const f=$('af');f.hidden=!f.hidden;$('ask').setAttribute('aria-expanded',!f.hidden);if(f.hidden)return;const r=refs(v),q=$('aq');
+  q.value=`About "${v.t}" in ${D.link.url||D.title}${D.head?' at '+D.head.slice(0,12):''}\n`+r.slice(0,12).join('\n')+(r.length>12?`\nand ${r.length-12} more places`:'')+(r.length?'\n':'')+'\nQuestion: ';q.style.height=Math.min(240,q.scrollHeight+4)+'px';q.focus();q.setSelectionRange(q.value.length,q.value.length)};
+ $('cp').onclick=async()=>{const q=$('aq');let ok=true;try{await navigator.clipboard.writeText(q.value)}catch(e){q.select();ok=document.execCommand('copy')}$('as').textContent=ok?'Copied.':'Could not copy. The text is selected, so copy it yourself.'};
+}
+function bar(){
+ $('kept').innerHTML=kept.length?'<span class="sm mut">Kept</span>'+kept.map(k=>`<span class="k"><button data-go="${E(k)}" class="${k===cur()?'on':''}">${E(V[k].t)}</button><button data-un="${E(k)}" aria-label="Stop keeping ${E(V[k].t)}">&times;</button></span>`).join(''):'';
+ const S=steps(mode==='tests'?'tests':'files');$('prog').textContent=`${S.filter(isDone).length} of ${S.length} ${mode==='tests'?'test steps ':''}reviewed`;
+ document.querySelectorAll('.top [data-go]').forEach(b=>{b.classList.toggle('on',b.dataset.go===cur());b.querySelector('.tick').textContent=done.has(b.dataset.go)?(b.classList.contains('first')?'- reviewed':'Reviewed'):''});
+}
+const pane=p=>{document.body.dataset.pane=p;if(p==='map')draw()};
+function render(){document.body.classList.toggle('open',!!cur());draw();bar();detail()}
+function reveal(){const p=[...document.querySelectorAll('g[data-go]')].find(x=>x.dataset.go===cur()),m=$('map');if(!p||innerWidth<=700)return;const a=p.getBoundingClientRect(),b=m.getBoundingClientRect();if(a.top>b.bottom-40)m.scrollTop+=a.top-b.top-60;else if(a.bottom<b.top+40)m.scrollTop-=b.top+60-a.top}
+function save(){if(at>=0)hist[at].y=$('detail').scrollTop}
+function open(){const v=V[cur()];if(v.mode)setMode(v.mode);else{const on=m=>{const was=mode;mode=m;const y=flows().some(p=>p.parts.some(q=>q.ids.some(i=>v.lit.includes(i))));mode=was;return y};const m=[mode,'files','tests'].find(on);if(m)setMode(m)}document.body.dataset.pane='detail';render();$('detail').scrollTop=hist[at].y}
+function go(id){if(!V[id])return;if(id!==cur()){save();if(!(clr&&at>=0&&hist[at].id===id)){hist=hist.slice(0,at+1);hist.push({id,y:0});at++}clr=false}open()}
+function step(n){if(clr){clr=false;open();return}if(!hist[at+n])return;save();at+=n;open()}
+function keep(){const i=cur();if(!i)return;if(kept.includes(i))kept=kept.filter(k=>k!==i);else if(kept.length<5)kept.push(i);else{$('kp').textContent='5 kept already';return}store();bar();$('kp').textContent=kept.includes(i)?'Kept':'Keep'}
+const rv=i=>isDone(i)?'Reviewed':V[i].list?'Mark all reviewed':'Mark reviewed';
+function rev(){const i=cur();if(!i||!parts(i).length)return;const on=!isDone(i);parts(i).forEach(k=>on?done.add(k):done.delete(k));store();bar();draw();if(V[i].list)detail();else $('rv').textContent=rv(i)}
+function setMode(m){mode=m;document.querySelectorAll('#modes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===m))}
+document.addEventListener('click',e=>{
+ const f=e.target.closest('.fold');if(f){const r=f.closest('.row'),open=f.getAttribute('aria-expanded')!=='true';r.querySelectorAll(`[data-f="${f.dataset.f}"]`).forEach(b=>b.setAttribute('aria-expanded',open));r.querySelectorAll(`[data-in="${f.dataset.f}"]`).forEach(b=>b.hidden=!open);joins();return}
+ const u=e.target.closest('[data-un]');if(u){kept=kept.filter(k=>k!==u.dataset.un);store();bar();if($('kp'))$('kp').textContent=kept.includes(cur())?'Kept':'Keep';return}
+ const m=e.target.closest('[data-m]');if(m){setMode(m.dataset.m);draw();bar();return}
+ const g=e.target.closest('[data-go]');if(g){const onMap=g.closest('#s');go(g.dataset.go);if(onMap)reveal()}});
+document.addEventListener('keydown',e=>{
+ const g=e.target.closest&&e.target.closest('g[data-go]');if(g&&(e.key==='Enter'||e.key===' ')){e.preventDefault();go(g.dataset.go);const n=[...document.querySelectorAll('g[data-go]')].find(x=>x.dataset.go===g.dataset.go);if(n)n.focus();return}
+ if(e.metaKey||e.ctrlKey||e.altKey||(e.target.matches&&e.target.matches('textarea')&&e.key!=='Escape'))return;
+ if(e.key==='[')step(-1);if(e.key===']')step(1);if(e.key==='k')keep();if(e.key==='r')rev();if(e.key==='Escape'){save();clr=true;pane('map');render()}});
+$('theme').onclick=()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'':'dark'};
+if(matchMedia('(prefers-color-scheme:dark)').matches)document.documentElement.dataset.theme='dark';
+document.title=D.title;$('title').textContent=D.title;
+$('facts').innerHTML=(D.link.url?`<a href="${E(D.link.url)}" target="_blank" rel="noopener">${E(D.link.text||'Link')}</a>, `:'')+`${D.removed} removed, ${D.added} added in ${many(D.files,'file')}`;
+const modes=[['files','Files',MODES.files.length||!MODES.tests.length],['types','Types',T],['tests','Tests',MODES.tests.length]].filter(m=>m[2]);
+$('modes').innerHTML=modes.length>1?modes.map(m=>`<button data-m="${m[0]}">${m[1]}</button>`).join(''):'';$('modes').hidden=modes.length<2;setMode(mode);
+if(D.look.length){const [f,...more]=D.look;$('top').innerHTML=`<button class="first" data-go="${f.id}"><span class="sm mut">Look here first <span class="tick"></span></span><b>${E(f.title)}</b><span class="mut">${text(f.short)}</span></button>`+(more.length?`<div class="second">${more.map(l=>`<button data-go="${l.id}">${E(l.title)} <span class="tick sm mut"></span></button>`).join('')}</div>`:'');$('top').classList.toggle('solo',!more.length)}
+let lw=0;new ResizeObserver(()=>{const w=innerWidth;if(w!==lw){lw=w;draw();joins()}}).observe(document.body);render();
+</script></body></html>

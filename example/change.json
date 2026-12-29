@@ -1,0 +1,309 @@
+{
+  "title": "Split payment out of orders",
+  "source": {
+    "before": "before",
+    "after": "after"
+  },
+  "ignore": [
+    "orders",
+    "billing"
+  ],
+  "renames": [
+    [
+      "o",
+      "b"
+    ],
+    [
+      "order",
+      "bill"
+    ],
+    [
+      "Order",
+      "Bill"
+    ],
+    [
+      "t",
+      "c"
+    ],
+    [
+      "Terminal",
+      "Charger"
+    ]
+  ],
+  "look": [
+    {
+      "title": "A till with no printer charges the card, then fails",
+      "short": "The check for a printer now runs after the payment.",
+      "text": "**Before:** one Terminal did both jobs. If it was missing, charging failed first and no money moved.\n**After:** the check on line 33 comes after the charge on line 30. The customer pays, the kitchen gets no ticket and the bill is not saved.",
+      "show": [
+        {
+          "label": "Checkout.Place",
+          "from": "checkout/checkout.go:25-34",
+          "to": "checkout/checkout.go:28-40"
+        }
+      ]
+    },
+    {
+      "title": "Tips are smaller when there is a discount",
+      "text": "The tip was a share of the full price. It is now a share of the discounted price. A 20.00 order with a 10% discount and a 10% tip goes from 20.00 to 19.80.",
+      "show": [
+        "total"
+      ]
+    },
+    {
+      "title": "Receipts hide the card number",
+      "text": "Receipts printed the full number. They now print the last four digits.",
+      "show": [
+        "receipt",
+        "masked"
+      ]
+    }
+  ],
+  "moves": [
+    {
+      "id": "errors",
+      "title": "Payment errors",
+      "from": "orders/order.go:10-14",
+      "to": "billing/bill.go:12-16",
+      "label": "payment errors"
+    },
+    {
+      "id": "window",
+      "title": "Refund window",
+      "from": "orders/order.go:16-16",
+      "to": "billing/bill.go:18-18",
+      "label": "refund window"
+    },
+    {
+      "id": "bill",
+      "title": "Order gives its payment fields to Bill",
+      "from": "orders/order.go:24-27",
+      "to": "billing/bill.go:20-27",
+      "label": "Order to Bill",
+      "note": "Bill holds the whole order inside it, so code that has a bill can still read the table and items."
+    },
+    {
+      "id": "card",
+      "title": "Card",
+      "from": "orders/order.go:36-43",
+      "to": "billing/card.go:8-15",
+      "label": "Card"
+    },
+    {
+      "id": "charger",
+      "title": "Terminal gives charging to Charger",
+      "from": "orders/order.go:45-50",
+      "to": "billing/bill.go:29-33",
+      "label": "Terminal to Charger",
+      "note": "Printing did not come along. It stayed in `orders` as TicketPrinter."
+    },
+    {
+      "id": "printer",
+      "title": "Terminal keeps printing as TicketPrinter",
+      "from": "orders/order.go:49-49",
+      "to": "orders/order.go:22-25",
+      "label": "Terminal to TicketPrinter"
+    },
+    {
+      "id": "total",
+      "title": "Total",
+      "from": "orders/order.go:60-66",
+      "to": "billing/bill.go:35-41",
+      "label": "Total",
+      "note": "Not a plain move: the tip is now worked out after the discount."
+    },
+    {
+      "id": "pay",
+      "title": "Pay",
+      "from": "orders/order.go:68-81",
+      "to": "billing/bill.go:43-56",
+      "label": "Pay"
+    },
+    {
+      "id": "refund",
+      "title": "Refund",
+      "from": "orders/order.go:83-96",
+      "to": "billing/bill.go:58-71",
+      "label": "Refund"
+    },
+    {
+      "id": "receipt",
+      "title": "Receipt",
+      "from": "orders/order.go:98-108",
+      "to": "billing/bill.go:73-83",
+      "label": "Receipt",
+      "note": "The card number is now masked."
+    },
+    {
+      "id": "masked",
+      "title": "Card.Masked",
+      "to": "billing/card.go:17-23",
+      "label": "Card.Masked"
+    },
+    {
+      "id": "t-setup",
+      "title": "Test set-up",
+      "from": "orders/order_test.go:10-27",
+      "to": "billing/bill_test.go:12-25"
+    },
+    {
+      "id": "t-pay",
+      "title": "TestPayChargesOnce",
+      "from": "orders/order_test.go:29-40",
+      "to": "billing/bill_test.go:27-38"
+    },
+    {
+      "id": "t-refund",
+      "title": "TestRefundWindow",
+      "from": "orders/order_test.go:42-50",
+      "to": "billing/bill_test.go:40-48"
+    },
+    {
+      "id": "t-mask",
+      "title": "TestReceiptHidesCardNumber",
+      "to": "billing/bill_test.go:50-54"
+    }
+  ],
+  "types": {
+    "old": {
+      "Order": {
+        "name": "orders.Order",
+        "kind": "struct",
+        "does": "Food and payment together",
+        "file": "orders/order.go",
+        "rows": [
+          "ID",
+          "Table",
+          "Items",
+          "Notes",
+          "Card",
+          "TipRate",
+          "Discount",
+          "PaidAt",
+          "Subtotal() | what the food costs",
+          "Ticket() | text for the kitchen",
+          "Total()",
+          "Pay()",
+          "Refund()",
+          "Receipt()"
+        ]
+      },
+      "Terminal": {
+        "name": "orders.Terminal",
+        "kind": "interface",
+        "does": "Charges cards and prints tickets",
+        "file": "orders/order.go",
+        "rows": [
+          "Charge()",
+          "Refund()",
+          "PrintTicket()"
+        ]
+      },
+      "Card": {
+        "name": "orders.Card",
+        "kind": "struct",
+        "does": "A payment card",
+        "file": "orders/order.go",
+        "rows": [
+          "Holder",
+          "Number",
+          "Expires"
+        ]
+      }
+    },
+    "new": {
+      "Order": {
+        "name": "orders.Order",
+        "kind": "struct",
+        "does": "What a table asked for",
+        "file": "orders/order.go",
+        "rows": [
+          "ID",
+          "Table",
+          "Items",
+          "Notes",
+          "Subtotal()",
+          "Ticket()"
+        ]
+      },
+      "TicketPrinter": {
+        "name": "orders.TicketPrinter",
+        "kind": "interface",
+        "does": "Prints kitchen tickets",
+        "file": "orders/order.go",
+        "rows": [
+          "PrintTicket()"
+        ]
+      },
+      "Bill": {
+        "name": "billing.Bill",
+        "kind": "struct",
+        "does": "An order plus how it is paid for",
+        "file": "billing/bill.go",
+        "rows": [
+          "Order | the whole order, inside the bill | billing/bill.go:22",
+          "Card",
+          "TipRate",
+          "Discount",
+          "PaidAt",
+          "Total() | tip now follows the discount",
+          "Pay()",
+          "Refund()",
+          "Receipt() | card number now masked"
+        ]
+      },
+      "Charger": {
+        "name": "billing.Charger",
+        "kind": "interface",
+        "does": "Charges and refunds cards",
+        "file": "billing/bill.go",
+        "rows": [
+          "Charge()",
+          "Refund()"
+        ]
+      },
+      "Card": {
+        "name": "billing.Card",
+        "kind": "struct",
+        "does": "A payment card",
+        "file": "billing/card.go",
+        "rows": [
+          "Holder",
+          "Number",
+          "Expires",
+          "Masked() | last four digits only"
+        ]
+      }
+    },
+    "links": [
+      [
+        "Order",
+        "Order",
+        "ID; Table; Items; Notes; Subtotal(); Ticket()",
+        "**Order** keeps what to make and where it goes. These members did not move."
+      ],
+      [
+        "Order",
+        "Bill",
+        "Card; TipRate; Discount; PaidAt; Total(); Pay(); Refund(); Receipt()"
+      ],
+      [
+        "Terminal",
+        "Charger",
+        "Charge(); Refund()",
+        "**Terminal** did two jobs. Taking money is now **Charger**."
+      ],
+      [
+        "Terminal",
+        "TicketPrinter",
+        "PrintTicket()",
+        "Printing kitchen tickets is now **TicketPrinter**. Nothing about payment can reach the printer."
+      ],
+      [
+        "Card",
+        "Card",
+        "Holder; Number; Expires"
+      ]
+    ]
+  }
+}
