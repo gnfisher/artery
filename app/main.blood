@@ -93,7 +93,7 @@ priv fn try_load(dir: str) -> Option<Doc> needs { std.sys.Fs } {
 }
 
 /// `make release` stops unless this matches `Info.plist`.
-const VERSION: str = "0.1.0"
+const VERSION: str = "0.1.1"
 
 const USAGE: str = "Usage:
   artery start <what> <change.json> [--repo <folder>]   begin a change file
