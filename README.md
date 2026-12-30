@@ -114,3 +114,7 @@ need it.
 ## Work on Artery
 
 The whole app is written in [Blood](https://blood-lang.org). `make` builds it and `make test` runs the tests.
+
+## License
+
+[MIT](LICENSE)
