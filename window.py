@@ -129,9 +129,11 @@ def state(d):
 
 
 def launch(d):
-    app = os.environ.get("ARTERY_APP") or shutil.which("artery-window") or HERE / "app" / "artery-window"
+    beside = HERE / "artery-window"  # where the packed skill keeps it
+    app = os.environ.get("ARTERY_APP") or (beside if beside.exists() else shutil.which("artery-window") or HERE / "app" / "artery-window")
     if not pathlib.Path(app).exists():
-        fail(f"no window program at {app}. Build it with: make -C {HERE}")
+        fix = f"Build it with: make -C {HERE}" if (HERE / "Makefile").exists() else "Copy the whole artery folder again."
+        fail(f"no window program at {app}. {fix}")
     with open(d / "log", "w") as log:
         return subprocess.Popen([str(app), str(d)], stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
 

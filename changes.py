@@ -47,7 +47,7 @@ def open_source(src, base_dir, tmp):
         revs = []
         for side in ("before", "after"):
             r.git("--work-tree", str((base_dir / src[side]).resolve()), "add", "-A")
-            r.git("commit", "-q", "--allow-empty", "-m", side, env=who)
+            r.git("-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", side, env=who)
             revs.append(r.git("rev-parse", "HEAD").strip())
         return r, revs[0], revs[1]
     r = Repo((base_dir / os.path.expanduser(src["repo"])).resolve())

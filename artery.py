@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """See where code went in a change.
 
-python3 artery.py start <pr url> --repo <clone> change.json   write a starter change file for a PR
+python3 artery.py start <what> change.json --repo <clone>     write a starter change file. <what> is a pull request
+                                                              link, a range such as main..topic, or a branch to
+                                                              compare your working tree with
 python3 artery.py show change.json                            open the window, or update it if it is open
 python3 artery.py looking                                     say what the reader has open in the window
 python3 artery.py build change.json page.html                 make a web page instead
 
-change.json holds what a person or agent decides. Every count comes from git. See README.md.
+change.json holds what a person or agent decides. Every count comes from git. The
+fields are described in change-file.md.
 """
 import argparse, base64, collections, hashlib, json, os, pathlib, re, subprocess, tempfile
 
@@ -80,7 +83,7 @@ def file_item(ch, f, R, A):
             a, b = runs(h["R"]), runs(h["A"])
             pairs = [(a[0], b[0])] if len(a) == len(b) == 1 else [(x, None) for x in a] + [(None, y) for y in b]
             quiet += [block(ch, old, x, new, y) for x, y in pairs]
-        return dict(id="edit:" + new, label="Edits", kind="edit" if real else "names", blocks=real, quiet=quiet)
+        return dict(id="edit:" + new, label="Edits", kind="edit" if real else "names", blocks=real, quiet=quiet, where=where(R, A))
     side, path, lines = ("o", old, R) if old else ("n", new, A)
     whole = len(lines) == len(ch.T(side, path))
     real, quiet = [], []
@@ -92,7 +95,7 @@ def file_item(ch, f, R, A):
         (quiet if all(trivial(t) for t in text) else real).append(b)
     label = ("Deleted file" if whole else "Deleted") if old else ("New file" if whole else "New code")
     kind = "names" if not real else "gone" if old else "new"
-    return dict(id=("gone:" if old else "new:") + path, label=label, kind=kind, blocks=real, quiet=quiet)
+    return dict(id=("gone:" if old else "new:") + path, label=label, kind=kind, blocks=real, quiet=quiet, where=where(R, A))
 
 
 def items(ch):
@@ -283,6 +286,16 @@ def build(change, page):
     summary(out, data)
 
 
+def where(R, A):
+    """The lines no move covers, so whoever looks for a move knows where to look."""
+    out = []
+    for name, lines in (("old", R), ("new", A)):
+        found = [str(a) if a == b else f"{a}-{b}" for a, b in runs(lines)]
+        if found:
+            out.append(f"{name} {', '.join(found[:6])}" + (f" and {len(found) - 6} more" if len(found) > 6 else ""))
+    return "; ".join(out)
+
+
 def summary(out, data):
     kinds = collections.Counter()
     for i in data["items"].values():
@@ -291,24 +304,44 @@ def summary(out, data):
     print("  " + ", ".join(f"{k} {v}" for k, v in kinds.most_common() if v))
     for i in sorted(data["items"].values(), key=lambda i: -(i["l"] + i["r"])):
         if i["l"] + i["r"] and i["kind"] != "names":
-            print(f"  {i['kind']:7}{i['l']:5} -{i['r']:5} +  {i['id']}")
+            print(f"  {i['kind']:7}{i['l']:5} -{i['r']:5} +  {i['id']}" + ("   " + i["where"] if "where" in i else ""))
 
 
-def start(url, repo, change):
-    if not re.fullmatch(r"https://[^/\s]+/[^/\s]+/[^/\s]+/pull/\d+", url):
-        fail(f"not a pull request link: {url}")
+def start(what, repo, change):
+    """what is a pull request link, a range such as main..topic, or one commit or branch to compare the working tree with."""
     if pathlib.Path(change).exists():
         fail(f"{change} already exists")
+    r = Repo(os.path.abspath(os.path.expanduser(repo)))
+    if "://" in what:
+        spec = pull_request(what, r)
+    else:
+        spec = local(what, r)
+    pathlib.Path(change).write_text(json.dumps(dict(spec, look=[], moves=[]), indent=2, ensure_ascii=False) + "\n")
+    print(f"Wrote {change}. Add moves and look, then build it.")
+
+
+def pull_request(url, r):
+    if not re.fullmatch(r"https://[^/\s]+/[^/\s]+/[^/\s]+/pull/\d+", url):
+        fail(f"not a pull request link: {url}")
     p = subprocess.run(["gh", "pr", "view", url, "--json", "number,title,baseRefOid,headRefOid"], capture_output=True, text=True)
     if p.returncode:
         fail(p.stderr.strip())
     pr = json.loads(p.stdout)
-    r = Repo(os.path.abspath(os.path.expanduser(repo)))
     r.git("fetch", "--quiet", "--no-tags", url.split("/pull/")[0] + ".git", pr["baseRefOid"], pr["headRefOid"])
     base = r.git("merge-base", pr["baseRefOid"], pr["headRefOid"]).strip()
-    spec = dict(title=pr["title"], link=dict(text=f"#{pr['number']}", url=url), source=dict(repo=r.path, base=base, head=pr["headRefOid"]), look=[], moves=[])
-    pathlib.Path(change).write_text(json.dumps(spec, indent=2) + "\n")
-    print(f"Wrote {change}. Add moves and look, then build it.")
+    return dict(title=pr["title"], link=dict(text=f"#{pr['number']}", url=url), source=dict(repo=r.path, base=base, head=pr["headRefOid"]))
+
+
+def local(what, r):
+    base, dots, head = what.partition("..")
+    if head.startswith("."):
+        fail("write a range with two dots, such as main..topic")
+    commit = lambda name: r.git("rev-parse", "--verify", "--end-of-options", (name or "HEAD") + "^{commit}").strip()
+    source = dict(repo=r.path, base=r.git("merge-base", commit(base), commit(head)).strip())
+    if dots:
+        source["head"] = commit(head)
+    title = r.git("log", "-1", "--format=%s", source["head"]).strip() if dots else "Changes since " + what
+    return dict(title=title, source=source)
 
 
 def main():
@@ -319,8 +352,8 @@ def main():
     w = sub.add_parser("show", help="open the window on a change file, or update it")
     w.add_argument("change"); w.add_argument("--open", default="", metavar="ID", help="what to open: look:0, a move id or a file pair id")
     sub.add_parser("looking", help="say what the reader has open")
-    s = sub.add_parser("start", help="write a starter change file for a pull request")
-    s.add_argument("url"); s.add_argument("change"); s.add_argument("--repo", required=True, help="a local clone")
+    s = sub.add_parser("start", help="write a starter change file")
+    s.add_argument("what", help="a pull request link, a range such as main..topic, or a branch to compare your working tree with"); s.add_argument("change"); s.add_argument("--repo", required=True, help="a local clone")
     a = p.parse_args()
     if a.cmd == "build":
         build(a.change, a.page)
@@ -331,7 +364,7 @@ def main():
     elif a.cmd == "looking":
         window.looking()
     else:
-        start(a.url, a.repo, a.change)
+        start(a.what, a.repo, a.change)
 
 
 if __name__ == "__main__":

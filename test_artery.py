@@ -66,6 +66,15 @@ class Counting(Case):
         for f in block["folds"]:
             self.assertFalse(f[2] <= at <= f[3])
 
+    def test_build_says_which_lines_no_move_explains(self):
+        old = body(20)
+        spec = self.change({"a.go": old, "b.go": ["// b"]}, {"a.go": old[:5], "b.go": ["// b", *old[5:15]]},
+                           moves=[dict(id="m", title="M", **{"from": "a.go:6-15", "to": "b.go:2-11"})])
+        (self.dir / "change.json").write_text(json.dumps(spec))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            artery.build(self.dir / "change.json", self.dir / "page.html")
+        self.assertRegex(out.getvalue(), r"edit:a\.go +old 16-20\n")
+
     def test_files_with_no_text_changes_are_still_listed(self):
         same = body(20)
         d = self.build(self.change({"old name.go": same, "logo.png": b"\x00\x01", "x.go": ["a"]},
@@ -86,6 +95,38 @@ class Counting(Case):
         d = self.build(dict(title="T", source=dict(repo="repo", base="HEAD")))
         self.assertEqual((d["removed"], d["added"], d["files"]), (1, 2, 2))
         self.assertEqual((git("status", "--porcelain"), git("rev-parse", "HEAD")), before)
+
+    def test_the_readers_signing_and_hooks_do_not_get_in_the_way(self):
+        (self.dir / "hooks").mkdir()
+        hook = self.dir / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        config = self.dir / "gitconfig"
+        config.write_text(f"[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = false\n[core]\n\thooksPath = {hook.parent}\n")
+        with mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(config)):
+            self.assertEqual(self.build(self.change({"a.go": ["a"]}, {"a.go": ["b"]}))["files"], 1)
+
+    def test_start_on_local_work_leaves_out_what_landed_on_main_since(self):
+        repo = self.dir / "repo"
+        repo.mkdir()
+        git = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True, text=True).stdout
+        def commit(name):
+            (repo / name).write_text(name + "\n")
+            git("add", "."); git("commit", "-qm", "Add " + name)
+        git("init", "-q", "-b", "main")
+        commit("first.txt")
+        git("checkout", "-qb", "topic")
+        commit("mine.txt")
+        git("checkout", "-q", "main")
+        commit("theirs.txt")
+        git("checkout", "-q", "topic")
+        (repo / "draft.txt").write_text("draft\n")
+        for what, files in (("main", 2), ("main..topic", 1)):
+            change = self.dir / f"{files}.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                artery.start(what, str(repo), str(change))
+            d = self.build(json.loads(change.read_text()))
+            self.assertEqual((d["files"], d["removed"]), (files, 0))
 
 
 class AgentInput(Case):

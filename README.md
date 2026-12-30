@@ -13,7 +13,7 @@ change the window while you read, and see what you have open.
 ## Set up
 
 You need an Apple silicon Mac with macOS 15 or later, Python 3.9 or later, Git and [Blood](https://blood-lang.org)
-0.0.26. `start` also needs the `gh` command, signed in.
+0.0.26. Pull requests also need the `gh` command, signed in.
 
 ```sh
 make    # builds app/artery-window
@@ -28,6 +28,12 @@ python3 artery.py show example/change.json
 # Start on a pull request, using a local clone
 python3 artery.py start https://github.com/owner/repo/pull/1 change.json --repo ~/code/repo
 python3 artery.py show change.json
+
+# Or on your own work: everything since main, committed or not
+python3 artery.py start main change.json --repo ~/code/repo
+
+# Or on a run of commits
+python3 artery.py start v1.2..v1.3 change.json --repo ~/code/repo
 
 # Show it again after editing change.json, and open one thing
 python3 artery.py show change.json --open look:1
@@ -67,51 +73,21 @@ Artery sends nothing. The change being shown is saved under `~/.local/state/arte
 Treat that folder, change files and web pages as you would treat the repository. Delete a change's folder when you no
 longer need it.
 
-## For agents
+## Give it to an agent
 
-1. Run `start`, or write the change file by hand.
-2. Read the diff. Run `build`. It lists the changed lines you have not explained yet, biggest first.
-3. Add `moves` for code that went somewhere else, then `look`, then `types` if types were split or joined.
-4. Build again. Repeat until the list holds only true edits.
-5. Run `show`. It opens a window on the reader's screen, so ask first unless they told you to.
+```sh
+make skill    # writes dist/artery
+```
 
-`build` and `show` stop with a message if a line range is wrong, a field is unknown or a changed line would be hidden.
+`dist/artery` is a complete agent skill: the instructions, the scripts and the window program. Copy it into the folder
+your agent reads skills from, such as `.github/skills/` in a repository. The people using it need macOS and Python, but
+not Blood.
 
-`--open` takes `look:0` for the first look item, a move id such as `refund`, a pair of files such as
-`f:orders/order.go>billing/bill.go`, or a pair of types such as `t:Order>Bill`. A wrong name lists close ones.
+Copy it with Git or `cp`. The program is not signed by an Apple developer account, so macOS blocks it if it arrives as a
+browser download.
 
-`example/change.json` shows every part in use.
-
-### The change file
-
-| Field | What it is |
-|---|---|
-| `title` | What the change does, in plain words. Required. |
-| `source` | `{repo, base, head}`, or `{before, after}` for two folders. Leave out `head` to include uncommitted work. Required. |
-| `link` | `{text, url}` of the pull request. |
-| `look` | Up to four things worth attention. The first is shown largest. |
-| `moves` | Code that went from one place to another. |
-| `types` | Types before and after, and which members went where. |
-| `ignore` | Package names to ignore when comparing lines, such as `orders`. |
-| `renames` | Pairs of names that mean the same thing, such as `["Order", "Bill"]`. |
-| `testPattern` | A regular expression for test files, if the default misses some. |
-
-**A look item** is `{title, short, text, show}`. `show` holds move ids, or `{label, from, to}` line ranges.
-
-**A move** is `{id, title, from, to, note, label}`. Write places as `path:first-last`. Leave out `from` for new code and
-`to` for deleted code. Use lists when several ranges move between the same two files; they pair up in order.
-
-**A type** is `{name, kind, does, file, rows}`. Each row is `member | note | path:line`; the last two are optional.
-**A link** is `["Order", "Bill", "Card; Old=New", "note"]`, using the keys from `old` and `new`.
-
-Text can use `` `code` ``, `**bold**` and line breaks. Anything else is shown as typed.
-
-### Writing it well
-
-- Put changes in behaviour in `look`, not large moves. A large move is usually the least interesting part.
-- Say what happened before and what happens now.
-- Leave `look` empty if nothing needs special attention.
-- Do not call something copied or unchanged without checking the lines.
+[skill/SKILL.md](skill/SKILL.md) is what the agent reads. [skill/change-file.md](skill/change-file.md) describes the change
+file.
 
 ## Test
 
