@@ -1,0 +1,649 @@
+/// The change being read, and where the reader is in it. No drawing and no files.
+namespace artery
+
+@derive(std.Json)
+pub struct Piece { hot: bool, text: str }
+
+@derive(std.Json)
+pub struct Line { n: u64, state: u64, soft: bool, pieces: Vec<Piece> }
+
+@derive(std.Json)
+pub struct Side { path: str, url: str, lines: Vec<Line> }
+
+@derive(std.Json, Copy)
+pub struct Fold { a0: u64, a1: u64, b0: u64, b1: u64 }
+
+@derive(std.Json)
+pub struct Block { id: u64, old: Option<Side>, new: Option<Side>, folds: Vec<Fold> }
+
+@derive(std.Json)
+pub struct Word { text: str, look: u64, gap: bool }
+
+@derive(std.Json)
+pub struct Item { id: str, label: str, kind: u64, note: Vec<Word>, old: u64, new: u64, blocks: Vec<Block>, quiet: Vec<Block> }
+
+@derive(std.Json)
+pub struct Group { id: str, old: str, new: str, items: Vec<u64>, removed: u64, added: u64, tests: bool, moved: bool, quiet: bool, sig: str }
+
+@derive(std.Json)
+pub struct Look { title: str, short: Vec<Word>, text: Vec<Word>, items: Vec<u64>, lit: Vec<u64>, sig: str }
+
+@derive(std.Json)
+pub struct Member { name: str, note: str, item: Option<u64> }
+
+@derive(std.Json)
+pub struct Type { id: str, name: str, kind: str, does: Vec<Word>, members: Vec<Member> }
+
+@derive(std.Json)
+pub struct Link { a: u64, am: u64, b: u64, bm: u64, kind: u64, items: Vec<u64> }
+
+@derive(std.Json)
+pub struct Note { a: Option<u64>, b: Option<u64>, text: Vec<Word> }
+
+@derive(std.Json)
+pub struct Types { old: Vec<Type>, new: Vec<Type>, links: Vec<Link>, notes: Vec<Note> }
+
+@derive(std.Json)
+pub struct Doc {
+    version: u64
+    title: str
+    url: str
+    link: str
+    removed: u64
+    added: u64
+    files: u64
+    items: Vec<Item>
+    groups: Vec<Group>
+    looks: Vec<Look>
+    types: Option<Types>
+    empty: Vec<str>
+    open: str
+    turn: u64
+}
+
+pub const MOVED: u64 = 0u64
+pub const LIGHT: u64 = 1u64
+pub const REWORK: u64 = 2u64
+pub const EDIT: u64 = 3u64
+pub const NEW: u64 = 4u64
+pub const GONE: u64 = 5u64
+pub const NAMES: u64 = 6u64
+pub const STAYS: u64 = 7u64
+pub const KINDS: [str; 8] = ["Moved", "Lightly changed", "Reworked", "Edited", "New", "Deleted", "Only names, imports or comments", "Not changed"]
+
+@derive(Copy, Eq)
+pub enum Mode { Files, Types, Tests }
+
+/// Something that can be open below the map.
+@derive(Copy, Eq)
+pub enum Target {
+    Look { i: u64 }
+    Group { i: u64 }
+    More { tests: bool }
+    Names { tests: bool }
+    Empty
+    Flow { i: u64 }
+    Item { i: u64 }
+}
+
+@derive(Copy, Eq)
+pub enum Act {
+    None
+    Go { to: Target }
+    Mode { to: Mode }
+    Unfold { id: u64 }
+    Keep
+    Drop { i: u64 }
+    Review
+    Back
+    Forward
+    Copy
+    Site
+    Source { item: u64, quiet: bool, block: u64, new: bool }
+}
+
+/// Lines of one kind going from one file or type to another. `old` or `new` is 0 at a missing end.
+pub struct Part { kind: u64, old: u64, new: u64, name: str, items: Vec<u64> }
+
+/// Everything between one pair of files or types. An empty key means there is no such end.
+pub struct Flow { target: Target, old: str, new: str, parts: Vec<Part> }
+
+@derive(Copy)
+pub struct Visit { target: Target, y: f32 }
+
+pub const MAX_DRAWN: u64 = 12u64
+pub const MAX_KEPT: u64 = 5u64
+
+pub struct State {
+    doc: Doc
+    /// Between types, in drawing order.
+    flows: Vec<Flow>
+    mode: Mode
+    visits: Vec<Visit>
+    at: u64 = 0u64
+    /// The reader pressed Escape: nothing is open, but history is kept.
+    cleared: bool = false
+    kept: Vec<Target> = []
+    /// `key:sig` of what was reviewed, so a tick goes away when the code under it changes.
+    done: std.Set<str>
+    /// Folds that were clicked open.
+    unfolded: std.Set<u64>
+    hover: Act = .None
+    map_y: f32 = 0.0
+    /// The map scrolls by itself to show what is open, until the reader scrolls it.
+    follow: bool = true
+    /// Points that code is scrolled sideways.
+    side: f32 = 0.0
+    /// Shown in the header, for example when new data could not be read.
+    problem: str = ""
+    /// `state.json` is out of date.
+    dirty: bool = true
+    /// Work for the platform side: text to copy and a link to open.
+    copy: str = ""
+    copied: bool = false
+    visit: str = ""
+}
+
+pub fn base(path: str) -> str {
+    let parts = path.split("/")
+    if parts.is_empty() { "" } else { parts[parts.len() - 1].clone() }
+}
+
+pub fn folder(path: str) -> str {
+    let name = base(path)
+    if name.len() >= path.len() { "" } else { path[0..path.len() - name.len() - 1].clone() }
+}
+
+pub fn many(n: u64, word: str) -> str { if n == 1 { "1 $word" } else { "$n ${word}s" } }
+
+pub fn State.open(move doc: Doc) -> State {
+    let flows = type_flows(doc)
+    let s = State { doc: move doc, flows: move flows, mode: .Files, visits: [], done: std.Set.new(), unfolded: std.Set.new() }
+    if s.drawn(false).is_empty() && !s.drawn(true).is_empty() { s.mode = .Tests }
+    s.settle()
+    s.open_asked()
+    s
+}
+
+/// Leave a map this change does not have.
+priv fn State.settle(mut s: State) {
+    if s.has(s.mode) { return }
+    s.mode = if !s.has(.Files) && s.has(.Tests) { .Tests } else { .Files }
+    s.map_y = 0.0
+}
+
+priv fn State.open_asked(mut s: State) {
+    if s.doc.open.is_empty() { return }
+    if s.find(s.doc.open) is .Some(t) { s.go(t) }
+}
+
+/// Take in a newer version of the same change without moving the reader.
+pub fn State.replace(mut s: State, move doc: Doc) {
+    let keys: Vec<str> = []
+    for v in s.visits { keys.push(s.mark(v.target)) }
+    let kept: Vec<str> = []
+    for t in s.kept { kept.push(s.mark(t)) }
+    let here = if s.current() is .Some(t) { s.mark(t) } else { "" }
+    let asked = doc.turn != s.doc.turn
+    s.flows = type_flows(doc)
+    s.doc = move doc
+    s.unfolded = std.Set.new()
+    s.hover = .None
+    s.problem = ""
+    let visits: Vec<Visit> = []
+    let at = 0u64
+    for i in 0..keys.len() {
+        if s.marked(keys[i]) is .Some(t) {
+            visits.push(Visit { target: t, y: s.visits[i].y })
+            if i <= s.at { at = visits.len() - 1 }
+        }
+    }
+    s.visits = move visits
+    s.at = at
+    s.kept = []
+    for k in kept { if s.marked(k) is .Some(t) { s.kept.push(t) } }
+    s.settle()
+    s.side = 0.0
+    if !here.is_empty() && s.marked(here) is .None { s.cleared = true }
+    if asked { s.open_asked() }
+    s.dirty = true
+}
+
+// ---------- what is in the change ----------
+
+/// Indexes of the file pairs drawn on the map: every pair with a move, then the largest others.
+pub fn State.drawn(s: State, tests: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.doc.groups.len() {
+        let g: view Group = s.doc.groups[i]
+        if g.tests == tests && !g.quiet && g.moved { out.push(i) }
+    }
+    for i in 0..s.doc.groups.len() {
+        let g: view Group = s.doc.groups[i]
+        if g.tests == tests && !g.quiet && !g.moved && out.len() < MAX_DRAWN { out.push(i) }
+    }
+    out
+}
+
+/// File pairs with real edits that are too small to draw.
+pub fn State.small(s: State, tests: bool) -> Vec<u64> {
+    let drawn = s.drawn(tests)
+    let out: Vec<u64> = []
+    for i in 0..s.doc.groups.len() {
+        let g: view Group = s.doc.groups[i]
+        if g.tests == tests && !g.quiet && !drawn.contains(i) { out.push(i) }
+    }
+    out
+}
+
+pub fn State.quiet(s: State, tests: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.doc.groups.len() {
+        let g: view Group = s.doc.groups[i]
+        if g.tests == tests && g.quiet { out.push(i) }
+    }
+    out
+}
+
+pub fn State.has(s: State, m: Mode) -> bool {
+    match m {
+        .Types => s.doc.types is .Some(_)
+        .Files => s.any_group(false)
+        .Tests => s.any_group(true)
+    }
+}
+
+priv fn State.any_group(s: State, tests: bool) -> bool {
+    for g in s.doc.groups { if g.tests == tests { return true } }
+    false
+}
+
+/// What the map shows in this mode.
+pub fn State.map_flows(s: State, m: Mode) -> Vec<Flow> {
+    let out: Vec<Flow> = []
+    if m == .Types {
+        for f in s.flows { out.push(Flow { target: f.target, old: f.old.clone(), new: f.new.clone(), parts: copy_parts(f.parts) }) }
+        return out
+    }
+    for i in s.drawn(m == .Tests) {
+        let g: view Group = s.doc.groups[i]
+        let parts: Vec<Part> = []
+        for k in g.items {
+            let it: view Item = s.doc.items[k]
+            if it.kind != NAMES { parts.push(Part { kind: it.kind, old: it.old, new: it.new, name: it.label.clone(), items: [k] }) }
+        }
+        out.push(Flow { target: .Group { i }, old: g.old.clone(), new: g.new.clone(), parts: move parts })
+    }
+    out
+}
+
+priv fn copy_parts(parts: Vec<Part>) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for p in parts { out.push(Part { kind: p.kind, old: p.old, new: p.new, name: p.name.clone(), items: p.items.clone() }) }
+    out
+}
+
+priv fn add_member(mut out: Vec<Flow>, old: str, new: str, kind: u64, name: str, items: Vec<u64>) {
+    let at = out.len()
+    for i in 0..out.len() { if out[i].old == old && out[i].new == new { at = i } }
+    if at == out.len() { out.push(Flow { target: .Flow { i: at }, old: old.clone(), new: new.clone(), parts: [] }) }
+    let l = if old.is_empty() { 0u64 } else { 1u64 }
+    let r = if new.is_empty() { 0u64 } else { 1u64 }
+    for i in 0..out[at].parts.len() {
+        if out[at].parts[i].kind == kind {
+            out[at].parts[i].old += l
+            out[at].parts[i].new += r
+            out[at].parts[i].name.push(", $name")
+            for x in items { out[at].parts[i].items.push(x) }
+            return
+        }
+    }
+    out[at].parts.push(Part { kind, old: l, new: r, name: name.clone(), items: items.clone() })
+}
+
+priv fn only(item: Option<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if item is .Some(x) { out.push(x) }
+    out
+}
+
+priv fn type_flows(doc: Doc) -> Vec<Flow> {
+    let out: Vec<Flow> = []
+    let .Some(t) = doc.types else { return out }
+    for l in t.links { add_member(mut out, "${l.a}", "${l.b}", l.kind, t.new[l.b].members[l.bm].name, l.items) }
+    for i in 0..t.new.len() {
+        for j in 0..t.new[i].members.len() {
+            let linked = false
+            for l in t.links { if l.b == i && l.bm == j { linked = true } }
+            if !linked { add_member(mut out, "", "$i", NEW, t.new[i].members[j].name, only(t.new[i].members[j].item)) }
+        }
+    }
+    for i in 0..t.old.len() {
+        for j in 0..t.old[i].members.len() {
+            let linked = false
+            for l in t.links { if l.a == i && l.am == j { linked = true } }
+            if !linked { add_member(mut out, "$i", "", GONE, t.old[i].members[j].name, only(t.old[i].members[j].item)) }
+        }
+    }
+    out
+}
+
+/// The type index at one end of a flow, from its key.
+pub fn index(key: str) -> Option<u64> {
+    if key.is_empty() { return .None }
+    let n = 0u64
+    for i in 0..key.len() { n = n * 10u64 + (key.byte(i) - 48u8).to_u64() }
+    .Some(n)
+}
+
+// ---------- names that survive new data ----------
+
+priv fn State.flow_key(s: State, f: Flow) -> str {
+    let .Some(t) = s.doc.types else { return "" }
+    let a = if index(f.old) is .Some(i) { t.old[i].id.clone() } else { "" }
+    let b = if index(f.new) is .Some(i) { t.new[i].id.clone() } else { "" }
+    "t:$a>$b"
+}
+
+pub fn State.key(s: State, t: Target) -> str {
+    match t {
+        .Look { i } => "look:$i"
+        .Group { i } => s.doc.groups[i].id.clone()
+        .More { tests } => if tests { "more:tests" } else { "more:files" }
+        .Names { tests } => if tests { "names:tests" } else { "names:files" }
+        .Empty => "empty"
+        .Flow { i } => s.flow_key(s.flows[i])
+        .Item { i } => "i:${s.doc.items[i].id}"
+    }
+}
+
+pub fn State.find(s: State, key: str) -> Option<Target> {
+    for i in 0..s.doc.looks.len() { if key == "look:$i" { return .Some(.Look { i }) } }
+    for i in 0..s.doc.groups.len() { if key == s.doc.groups[i].id { return .Some(.Group { i }) } }
+    for i in 0..s.doc.items.len() { if key == "i:${s.doc.items[i].id}" { return .Some(.Item { i }) } }
+    for i in 0..s.flows.len() { if key == s.flow_key(s.flows[i]) { return .Some(.Flow { i }) } }
+    if key == "empty" && !s.doc.empty.is_empty() { return .Some(.Empty) }
+    for tests in [false, true] {
+        if key == s.key(.More { tests }) && !s.small(tests).is_empty() { return .Some(.More { tests }) }
+        if key == s.key(.Names { tests }) && !s.quiet(tests).is_empty() { return .Some(.Names { tests }) }
+    }
+    .None
+}
+
+/// Like `key`, but it still finds the same thing after other things were added before it.
+/// The title is left out when two looks share it, since it cannot say which one was open.
+priv fn State.mark(s: State, t: Target) -> str {
+    let .Look { i } = t else { return s.key(t) }
+    let title = s.doc.looks[i].title.clone()
+    let n = 0u64
+    for l in s.doc.looks { if l.title == title { n += 1 } }
+    "look\n${s.doc.looks[i].sig}\n${if n == 1 { title } else { "" }}"
+}
+
+priv fn State.marked(s: State, mark: str) -> Option<Target> {
+    let parts = mark.split("\n")
+    if parts.len() < 3 { return s.find(mark) }
+    let same: Vec<u64> = []
+    for i in 0..s.doc.looks.len() {
+        if s.doc.looks[i].sig == parts[1] { return .Some(.Look { i }) }
+        if s.doc.looks[i].title == parts[2] { same.push(i) }
+    }
+    if same.len() == 1 { .Some(.Look { i: same[0] }) } else { .None }
+}
+
+pub fn group_name(g: Group) -> str {
+    let a = base(g.old)
+    let b = base(g.new)
+    if g.old == g.new || g.old.is_empty() { b } else if g.new.is_empty() { a } else { "$a to $b" }
+}
+
+pub fn State.title(s: State, t: Target) -> str {
+    match t {
+        .Look { i } => s.doc.looks[i].title.clone()
+        .Group { i } => group_name(s.doc.groups[i])
+        .More { .. } => "Smaller edits"
+        .Names { .. } => "Only names, imports or comments"
+        .Empty => "No text to compare"
+        .Item { i } => s.doc.items[i].label.clone()
+        .Flow { i } => s.flow_name(s.flows[i])
+    }
+}
+
+priv fn State.flow_name(s: State, f: Flow) -> str {
+    let .Some(t) = s.doc.types else { return "" }
+    let a = if index(f.old) is .Some(k) { t.old[k].name.clone() } else { "" }
+    let b = if index(f.new) is .Some(k) { t.new[k].name.clone() } else { "" }
+    if a.is_empty() { "New on $b" } else if b.is_empty() { "Dropped from $a" } else if a == b { a } else { "$a to $b" }
+}
+
+/// Items whose code is shown for this target.
+pub fn State.shows(s: State, t: Target) -> Vec<u64> {
+    let out: Vec<u64> = []
+    match t {
+        .Look { i } => out = s.doc.looks[i].items.clone()
+        .Group { i } => out = s.doc.groups[i].items.clone()
+        .Item { i } => out.push(i)
+        .Flow { i } => for p in s.flows[i].parts { for k in p.items { if !out.contains(k) { out.push(k) } } }
+        _ => {}
+    }
+    out
+}
+
+/// Items to highlight on the map for this target. A flow is highlighted by itself instead.
+pub fn State.lit(s: State, t: Target) -> Vec<u64> {
+    match t {
+        .Look { i } => s.doc.looks[i].lit.clone()
+        .Flow { .. } => []
+        _ => s.shows(t)
+    }
+}
+
+/// `path:first-last (before or after)` for everything shown, so an agent can find it.
+pub fn State.places(s: State, t: Target) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in s.shows(t) {
+        for b in s.doc.items[i].blocks {
+            if b.old is .Some(x) { out.push("${x.path}:${span(x)} (before)") }
+            if b.new is .Some(x) { out.push("${x.path}:${span(x)} (after)") }
+        }
+    }
+    out
+}
+
+pub fn span(x: Side) -> str {
+    if x.lines.is_empty() { return "0" }
+    let a = x.lines[0].n
+    let b = x.lines[x.lines.len() - 1].n
+    if a == b { "$a" } else { "$a-$b" }
+}
+
+// ---------- where the reader is ----------
+
+pub fn State.current(s: State) -> Option<Target> {
+    if s.cleared || s.visits.is_empty() { .None } else { .Some(s.visits[s.at].target) }
+}
+
+pub fn State.scroll(s: State) -> f32 { if s.current() is .Some(_) { s.visits[s.at].y } else { 0.0 } }
+
+/// Everything worth reading, in order. Files come first, then tests.
+pub fn State.order(s: State, types: bool) -> Vec<Target> {
+    let out: Vec<Target> = []
+    if types {
+        for i in 0..s.flows.len() { out.push(.Flow { i }) }
+        return out
+    }
+    for i in 0..s.doc.looks.len() { out.push(.Look { i }) }
+    for tests in [false, true] {
+        for i in s.drawn(tests) { out.push(.Group { i }) }
+        if !s.small(tests).is_empty() { out.push(.More { tests }) }
+        if !s.quiet(tests).is_empty() { out.push(.Names { tests }) }
+    }
+    out
+}
+
+/// Go to the next or previous thing to read. With nothing open yet, start at the first.
+pub fn State.step(mut s: State, forward: bool) {
+    let order = s.order(s.mode == .Types)
+    if order.is_empty() { return }
+    if s.visits.is_empty() {
+        s.go(order[0])
+        return
+    }
+    if s.cleared {
+        s.go(s.visits[s.at].target)
+        return
+    }
+    // Something opened from inside a step, such as one member of a type, counts as that step.
+    let i = s.at + 1
+    while i > 0 {
+        i -= 1
+        for k in 0..order.len() {
+            if order[k] == s.visits[i].target {
+                if !forward && i != s.at { s.go(order[k]) }
+                else if forward && k + 1 < order.len() { s.go(order[k + 1]) }
+                else if !forward && k > 0 { s.go(order[k - 1]) }
+                return
+            }
+        }
+    }
+    s.go(order[0])
+}
+
+pub fn State.draws(s: State, m: Mode, items: Vec<u64>) -> bool {
+    if !s.has(m) { return false }
+    for f in s.map_flows(m) { for p in f.parts { for i in p.items { if items.contains(i) { return true } } } }
+    false
+}
+
+/// Show the map that has this target on it.
+priv fn State.face(mut s: State, t: Target) {
+    let was = s.mode
+    match t {
+        .Group { i } => s.mode = if s.doc.groups[i].tests { .Tests } else { .Files }
+        .More { tests } => s.mode = if tests { .Tests } else { .Files }
+        .Names { tests } => s.mode = if tests { .Tests } else { .Files }
+        .Empty => if s.has(.Files) { s.mode = .Files }
+        .Flow { .. } => s.mode = .Types
+        _ => {
+            let lit = s.lit(t)
+            if !s.draws(s.mode, lit) {
+                if s.draws(.Files, lit) { s.mode = .Files } else if s.draws(.Tests, lit) { s.mode = .Tests }
+            }
+        }
+    }
+    if was != s.mode { s.map_y = 0.0 }
+}
+
+pub fn State.go(mut s: State, t: Target) {
+    let same = !s.visits.is_empty() && s.visits[s.at].target == t
+    if !same {
+        if !s.visits.is_empty() { s.visits.truncate(s.at + 1) }
+        s.visits.push(Visit { target: t, y: 0.0 })
+        s.at = s.visits.len() - 1
+        s.side = 0.0
+    }
+    s.cleared = false
+    s.copied = false
+    s.follow = true
+    s.face(t)
+    s.dirty = true
+}
+
+priv fn State.to_visit(mut s: State, at: u64) {
+    s.at = at
+    s.side = 0.0
+    s.copied = false
+    s.follow = true
+    s.face(s.visits[at].target)
+    s.dirty = true
+}
+
+// ---------- reviewed ----------
+
+/// The keys that have to be ticked for this target to count as reviewed.
+priv fn State.ticks(s: State, t: Target) -> Vec<str> {
+    let out: Vec<str> = []
+    let groups: Vec<u64> = []
+    match t {
+        .Look { i } => out.push("look:${s.doc.looks[i].sig}")
+        .Group { i } => groups.push(i)
+        .More { tests } => groups = s.small(tests)
+        .Names { tests } => groups = s.quiet(tests)
+        _ => {}
+    }
+    for i in groups { out.push("${s.doc.groups[i].id}:${s.doc.groups[i].sig}") }
+    out
+}
+
+pub fn State.can_review(s: State, t: Target) -> bool { !s.ticks(t).is_empty() }
+
+pub fn State.reviewed(s: State, t: Target) -> bool {
+    let ticks = s.ticks(t)
+    if ticks.is_empty() { return false }
+    for k in ticks { if !s.done.contains(k) { return false } }
+    true
+}
+
+/// How many of the things to read are reviewed, and how many there are.
+pub fn State.progress(s: State) -> (u64, u64) {
+    let order = s.order(false)
+    let n = 0u64
+    for t in order { if s.reviewed(t) { n += 1 } }
+    (n, order.len())
+}
+
+pub fn State.is_kept(s: State, t: Target) -> bool { s.kept.contains(t) }
+
+pub fn State.act(mut s: State, a: Act) {
+    match a {
+        .None => {}
+        .Go { to } => s.go(to)
+        .Mode { to } => {
+            if s.mode != to && s.has(to) {
+                s.mode = to
+                s.map_y = 0.0
+            }
+        }
+        .Unfold { id } => if s.unfolded.contains(id) { let _ = s.unfolded.remove(id) } else { let _ = s.unfolded.insert(id) }
+        .Keep => {
+            let .Some(t) = s.current() else { return }
+            for i in 0..s.kept.len() {
+                if s.kept[i] == t {
+                    s.act(.Drop { i })
+                    return
+                }
+            }
+            if s.kept.len() < MAX_KEPT { s.kept.push(t) }
+        }
+        .Drop { i } => { let _ = s.kept.try_remove(i) }
+        .Review => {
+            let .Some(t) = s.current() else { return }
+            let on = !s.reviewed(t)
+            for k in s.ticks(t) { if on { let _ = s.done.insert(k.clone()) } else { let _ = s.done.remove(k) } }
+            s.dirty = true
+        }
+        .Back => {
+            if s.visits.is_empty() { return }
+            if s.cleared {
+                s.cleared = false
+                s.dirty = true
+            } else if s.at > 0 { s.to_visit(s.at - 1) }
+        }
+        .Forward => { if !s.cleared && s.at + 1 < s.visits.len() { s.to_visit(s.at + 1) } }
+        .Copy => {
+            let .Some(t) = s.current() else { return }
+            let from = if s.doc.url.is_empty() { s.doc.title.clone() } else { s.doc.url.clone() }
+            let text = "About \"${s.title(t)}\" in $from\n"
+            for p in s.places(t) { text.push("$p\n") }
+            s.copy = move text
+        }
+        .Site => s.visit = s.doc.url.clone()
+        .Source { item, quiet, block, new } => {
+            let it: view Item = s.doc.items[item]
+            let b: view Block = if quiet { it.quiet[block] } else { it.blocks[block] }
+            let url = ""
+            if new { if b.new is .Some(x) { url = x.url.clone() } } else { if b.old is .Some(x) { url = x.url.clone() } }
+            s.visit = move url
+        }
+    }
+}

@@ -1,0 +1,237 @@
+namespace artery
+
+priv fn side(path: str, text: str) -> Option<Side> {
+    .Some(Side { path: path.clone(), url: "", lines: [Line { n: 7, state: 0, soft: false, pieces: [Piece { hot: false, text: text.clone() }] }] })
+}
+
+priv fn item(n: u64, id: str, kind: u64) -> Item {
+    Item { id: id.clone(), label: "Label $id", kind, note: [], old: 40, new: 40, blocks: [Block { id: n, old: side("a.go", "old $id"), new: side("b.go", "new $id"), folds: [] }], quiet: [] }
+}
+
+priv fn pair(old: str, new: str, i: u64, tests: bool) -> Group {
+    Group { id: "f:$old>$new", old: old.clone(), new: new.clone(), items: [i], removed: 40, added: 40, tests, moved: true, quiet: false, sig: "g$i" }
+}
+
+priv fn look(title: str, i: u64) -> Look {
+    Look { title: title.clone(), short: [], text: [], items: [i], lit: [i], sig: "sig $title" }
+}
+
+priv fn sample() -> Doc {
+    Doc {
+        version: 1, title: "Split billing", url: "", link: "", removed: 120, added: 120, files: 3
+        items: [item(0, "pay", MOVED), item(1, "card", REWORK), item(2, "check", LIGHT)]
+        groups: [pair("a.go", "b.go", 0, false), pair("a.go", "c.go", 1, false), pair("a_test.go", "b_test.go", 2, true)]
+        looks: [look("Cards change", 1)]
+        types: .None, empty: [], open: "", turn: 1
+    }
+}
+
+priv fn here(s: State) -> str { if s.current() is .Some(t) { s.key(t) } else { "" } }
+
+test "the step keys work before anything is open and stop at the ends" {
+    let s = State.open(sample())
+    assert here(s) == ""
+    on(mut s, .Step { forward: true })
+    assert here(s) == "look:0"
+    on(mut s, .Step { forward: false })
+    assert here(s) == "look:0"
+    for want in ["f:a.go>b.go", "f:a.go>c.go", "f:a_test.go>b_test.go", "f:a_test.go>b_test.go"] {
+        on(mut s, .Step { forward: true })
+        assert here(s) == want
+    }
+    assert s.mode == .Tests
+}
+
+test "Escape closes the code and the next step brings it back" {
+    let s = State.open(sample())
+    on(mut s, .Step { forward: true })
+    on(mut s, .Step { forward: true })
+    on(mut s, .Clear)
+    assert here(s) == ""
+    on(mut s, .Step { forward: true })
+    assert here(s) == "f:a.go>b.go"
+}
+
+test "back returns to the same scroll position" {
+    let s = State.open(sample())
+    s.go(.Group { i: 0 })
+    on(mut s, .Detail { dy: 60.0, dx: 0.0, max: 200.0, side: 0.0 })
+    s.go(.Group { i: 1 })
+    assert s.scroll() == 0.0
+    s.act(.Back)
+    assert here(s) == "f:a.go>b.go"
+    assert s.scroll() == 60.0
+}
+
+test "new data leaves the reader on the same thing when others are added before it" {
+    let s = State.open(sample())
+    s.go(.Look { i: 0 })
+    s.act(.Keep)
+    let d = sample()
+    d.looks = [look("Refunds change", 0), look("Cards change", 1)]
+    s.replace(move d)
+    assert here(s) == "look:1"
+    assert s.is_kept(.Look { i: 1 })
+}
+
+test "new data opens something only when it asks to" {
+    let s = State.open(sample())
+    s.go(.Group { i: 0 })
+    let d = sample()
+    d.open = "f:a.go>c.go"
+    s.replace(move d)
+    assert here(s) == "f:a.go>b.go"
+    let e = sample()
+    e.open = "f:a.go>c.go"
+    e.turn = 2
+    s.replace(move e)
+    assert here(s) == "f:a.go>c.go"
+}
+
+test "nothing is open when what the reader had open is gone" {
+    let s = State.open(sample())
+    s.go(.Group { i: 1 })
+    let d = sample()
+    let _ = d.groups.try_remove(1)
+    s.replace(move d)
+    assert here(s) == ""
+}
+
+test "a reviewed mark goes away when that code changes" {
+    let s = State.open(sample())
+    s.go(.Group { i: 0 })
+    s.act(.Review)
+    s.go(.Group { i: 1 })
+    s.act(.Review)
+    let d = sample()
+    d.groups[0].sig = "changed"
+    s.replace(move d)
+    assert !s.reviewed(.Group { i: 0 })
+    assert s.reviewed(.Group { i: 1 })
+    let r = s.report()
+    assert r.read == 1 && r.steps == 4 && r.turn == 1
+}
+
+test "clicking a ribbon opens it and the wheel scrolls its code" {
+    let d = sample()
+    let long: Vec<Line> = []
+    for n in 1..200u64 { long.push(Line { n, state: 0, soft: false, pieces: [Piece { hot: false, text: "line $n" }] }) }
+    d.items[1].blocks[0].new = .Some(Side { path: "c.go", url: "", lines: move long })
+    let s = State.open(move d)
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let m = s.map(216.0)
+    let y: f32 = 0.0
+    for r in m.ribs { if r.target == (Target.Group { i: 1 }) { y = TOP + 94.0 + 14.0 + (r.ay + r.ah * 0.5 + r.by + r.bh * 0.5) * 0.5 } }
+    w.input_with(mut s, ui.Input.Down { x: 600.0, y }, draw, press)
+    w.input_with(mut s, ui.Input.Up { x: 600.0, y }, draw, press)
+    assert here(s) == "f:a.go>c.go"
+    w.input_with(mut s, ui.Input.Wheel { x: 600.0, y: 700.0, dy: 90.0 }, draw, press)
+    assert s.scroll() == 90.0
+}
+
+test "looks that share a title are never confused, and one whose text changed is still found" {
+    let d = sample()
+    d.looks = [look("Same", 0), look("Same", 1)]
+    d.looks[1].sig = "second"
+    let s = State.open(d.clone())
+    s.go(.Look { i: 1 })
+    s.replace(d.clone())
+    assert here(s) == "look:1"
+    d.looks = [look("Same", 0)]
+    s.replace(move d)
+    assert here(s) == ""
+    let e = sample()
+    let t = State.open(sample())
+    t.go(.Look { i: 0 })
+    e.looks = [look("Other", 2), look("Cards change", 1)]
+    e.looks[1].sig = "edited"
+    t.replace(move e)
+    assert here(t) == "look:1"
+}
+
+test "scrolling down from a long line to short ones brings the code back into view" {
+    let d = sample()
+    let lines: Vec<Line> = []
+    for n in 1..200u64 { lines.push(Line { n, state: 0, soft: false, pieces: [Piece { hot: false, text: if n == 1 { "x".repeat(900) } else { "short" } }] }) }
+    d.items[0].blocks[0].new = .Some(Side { path: "b.go", url: "", lines: move lines })
+    let s = State.open(move d)
+    s.go(.Group { i: 0 })
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, ui.Input.Wheel { x: 600.0, y: 700.0, dy: 0.0, dx: 3000.0 }, draw, press)
+    assert s.side == 3000.0
+    w.input_with(mut s, ui.Input.Wheel { x: 600.0, y: 700.0, dy: 2000.0 }, draw, press)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, ui.Input.Wheel { x: 600.0, y: 700.0, dy: 1.0 }, draw, press)
+    assert s.side == 0.0
+}
+
+test "the map is never one the change does not have" {
+    let s = State.open(sample())
+    s.act(.Mode { to: .Types })
+    assert s.mode == .Files
+    let d = sample()
+    d.groups = [pair("a_test.go", "b_test.go", 2, true)]
+    d.empty = ["logo.png"]
+    s.replace(move d)
+    assert s.mode == .Tests
+    s.go(.Empty)
+    assert s.mode == .Tests
+    s.replace(sample())
+    assert s.mode == .Tests
+}
+
+test "code that got shorter scrolls from its new end" {
+    let s = State.open(sample())
+    s.go(.Group { i: 0 })
+    on(mut s, .Detail { dy: 900.0, dx: 0.0, max: 1000.0, side: 0.0 })
+    on(mut s, .Detail { dy: -40.0, dx: 0.0, max: 100.0, side: 0.0 })
+    assert s.scroll() == 60.0
+}
+
+test "a click takes the ribbon painted on top and never one scrolled out of sight" {
+    let p = Sheet { at: ui.Rect.new(0.0, 0.0, 100.0, 50.0) }
+    p.hits.push(Hit { act: .Back, shape: across(0.0, 40.0) })
+    p.hits.push(Hit { act: .Forward, shape: across(40.0, 0.0) })
+    p.hits.push(Hit { act: .Copy, shape: across(51.0, 51.0), slack: 4.0 })
+    assert p.pick(50.0, 25.0) == .Forward
+    assert p.pick(5.0, 5.0) == .Back
+    assert p.pick(50.0, 49.0) == .None
+}
+
+priv fn across(a: f32, b: f32) -> Ribbon { Ribbon { x0: 0.0, x1: 100.0, a0: a, a1: a + 10.0, b0: b, b1: b + 10.0, color: ink(BG) } }
+
+priv fn press(mut s: State, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    on(mut s, m)
+    c
+}
+
+test "a replaced file is taken in and a broken one keeps the last good version" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        let dir = t.path()
+        let s = State.open(sample())
+        let seen = stamp(dir)
+        assert !s.refresh(dir, mut seen)
+        let d = sample()
+        d.title = "Second"
+        put(dir, std.json.encode(d))?
+        assert s.refresh(dir, mut seen)
+        assert s.doc.title == "Second"
+        assert !s.refresh(dir, mut seen)
+        put(dir, "{")?
+        assert s.refresh(dir, mut seen)
+        assert s.doc.title == "Second" && !s.problem.is_empty()
+        put(dir, std.json.encode(sample()))?
+        assert s.refresh(dir, mut seen)
+        assert s.doc.title == "Split billing" && s.problem.is_empty()
+    }
+}
+
+priv fn put(dir: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(std.path.join(dir, "view.json"), std.bytes.of_str(text).view_of())?
+}

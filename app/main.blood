@@ -1,0 +1,138 @@
+/// The program: one window for one folder. The folder holds `view.json`, which agents replace, and
+/// `state.json`, which says what the reader is looking at.
+namespace artery
+
+/// Written for agents to read.
+@derive(std.Json)
+pub struct Report { title: str, looking: str, name: str, places: Vec<str>, reviewed: Vec<str>, read: u64, steps: u64, turn: u64 }
+
+@derive(std.Json)
+struct Before { reviewed: Vec<str> = [] }
+
+pub fn State.report(s: State) -> Report {
+    let looking = ""
+    let name = ""
+    let places: Vec<str> = []
+    if s.current() is .Some(t) {
+        looking = s.key(t)
+        name = s.title(t)
+        places = s.places(t)
+    }
+    let reviewed = s.done.items()
+    reviewed.sort()
+    let (read, steps) = s.progress()
+    Report { title: s.doc.title.clone(), looking, name, places, reviewed, read, steps, turn: s.doc.turn }
+}
+
+fn load(dir: str) -> Doc needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.decode<Doc>(std.sys.Fs.read_text(std.path.join(dir, "view.json"))?)?
+}
+
+/// Changes whenever the file is replaced. 0 when it is missing.
+pub fn stamp(dir: str) -> u64 needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(std.path.join(dir, "view.json")) ?? return 0u64
+    st.inode
+}
+
+priv fn ticked(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(std.path.join(dir, "state.json")) ?? return []
+    let old = std.json.decode<Before>(text) ?? return []
+    old.reviewed.clone()
+}
+
+/// Python waits to see `turn` here before it says the change is on screen.
+priv fn save(mut s: State, dir: str) needs { std.sys.Fs, std.sys.Stdio } {
+    if !s.dirty { return }
+    let text = std.json.encode(s.report())
+    std.sys.Fs.write_atomic(std.path.join(dir, "state.json"), std.bytes.of_str(text).view_of()) ?? {
+        std.sys.Stdio.eprintln("artery: could not write state.json")
+        return
+    }
+    s.dirty = false
+}
+
+priv fn visit(url: str) needs { std.sys.Process, std.sys.Stdio } {
+    if !url.starts_with("https://") && !url.starts_with("http://") { return }
+    let cmd = std.sys.command("open")
+    cmd.args = [url.clone()]
+    let _ = std.sys.Process.run_status(cmd) ?? {
+        std.sys.Stdio.eprintln("artery: could not open $url")
+        return
+    }
+}
+
+priv fn window(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, ui.WindowHost } {
+    let seen = stamp(dir)
+    let .Some(doc) = try_load(dir) else {
+        std.sys.Stdio.eprintln("artery: could not read $dir/view.json")
+        return 1u8
+    }
+    let s = State.open(move doc)
+    for k in ticked(dir) { let _ = s.done.insert(k.clone()) }
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    // `next` returns at least this often, which is how soon new data is noticed. It does not redraw by itself.
+    r.set_idle_wait_ms(300)
+    while r.next(
+        mut s,
+        { s, mut sh =>
+            sh.window_with(ui.app.MAIN, s.doc.title, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1440.0, h: 920.0 }, min: .Some(ui.Size { w: 900.0, h: 560.0 }) } })
+        },
+        { _w, s, mut v => draw(s, mut v) },
+        { mut s, move m, mut _cmds => on(mut s, m) },
+    ) {
+        if r.has_open_error(ui.app.MAIN) {
+            std.sys.Stdio.eprintln("artery: macOS would not open a window. Artery needs a signed-in desktop.")
+            return 4u8
+        }
+        if s.refresh(dir, mut seen) { r.invalidate_all() }
+        if !s.copy.is_empty() {
+            s.copied = ui.engine.host_clipboard_write(r.window_handle(ui.app.MAIN), s.copy)
+            s.copy = ""
+            r.invalidate_all()
+        }
+        if !s.visit.is_empty() {
+            visit(s.visit)
+            s.visit = ""
+        }
+        save(mut s, dir)
+    }
+    save(mut s, dir)
+    0u8
+}
+
+/// Take in `view.json` if it was replaced. Bad data leaves what is on screen alone.
+pub fn State.refresh(mut s: State, dir: str, mut seen: u64) -> bool needs { std.sys.Fs } {
+    let now = stamp(dir)
+    if now == seen || now == 0 { return false }
+    seen = now
+    match try_load(dir) {
+        .Some(doc) => s.replace(move doc)
+        .None => s.problem = "New data could not be read. Showing the last good version."
+    }
+    true
+}
+
+priv fn try_load(dir: str) -> Option<Doc> needs { std.sys.Fs } {
+    let d = load(dir) ?? return .None
+    .Some(move d)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        if args.is_empty() || args[0].starts_with("--") {
+            std.sys.Stdio.eprintln("Usage: artery-window <folder>. Agents start it with: python3 artery.py show change.json")
+            return 2u8
+        }
+        let dir = args[0].clone()
+        // The file is `.window.lock`. Python takes it for an instant to see whether a window is open.
+        let lock = std.sys.Fs.lock_path_within(std.path.join(dir, "window"), std.time.millis(1500)) ?? {
+            std.sys.Stdio.eprintln("artery: a window is already open for $dir")
+            return 3u8
+        }
+        let code = window(dir)
+        lock.release()
+        code
+    }
+}

@@ -2,13 +2,16 @@
 """See where code went in a change.
 
 python3 artery.py start <pr url> --repo <clone> change.json   write a starter change file for a PR
-python3 artery.py build change.json page.html                 make the page
+python3 artery.py show change.json                            open the window, or update it if it is open
+python3 artery.py looking                                     say what the reader has open in the window
+python3 artery.py build change.json page.html                 make a web page instead
 
 change.json holds what a person or agent decides. Every count comes from git. See README.md.
 """
 import argparse, base64, collections, hashlib, json, os, pathlib, re, subprocess, tempfile
 
 from changes import Change, Repo, blank, fail, find_member, open_source, trivial
+import window
 
 HERE = pathlib.Path(__file__).resolve().parent
 FOLD, EDGE = 10, 3  # hide this many matching lines in a row, but keep a few at each end
@@ -258,14 +261,18 @@ def page_data(spec, base_dir, tmp):
                 types=types(ch, spec["types"], out, owner) if spec.get("types") else None)
 
 
-def build(change, page):
+def load(change):
     path = pathlib.Path(change)
     try:
         spec = json.loads(path.read_text())
     except (OSError, ValueError) as e:
         fail(f"{path}: {e}")
     with tempfile.TemporaryDirectory() as tmp:
-        data = page_data(spec, path.resolve().parent, tmp)
+        return spec, page_data(spec, path.resolve().parent, tmp)
+
+
+def build(change, page):
+    _, data = load(change)
     text = json.dumps(data, separators=(",", ":"), ensure_ascii=False).replace("<", "\\u003c")
     out = pathlib.Path(page)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -273,6 +280,10 @@ def build(change, page):
     script = page[page.rindex("<script>") + 8:page.rindex("</script>")]
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()  # only this script may run
     out.write_text(page.replace("__HASH__", "sha256-" + digest).replace("__DATA__", text))
+    summary(out, data)
+
+
+def summary(out, data):
     kinds = collections.Counter()
     for i in data["items"].values():
         kinds[i["kind"]] += i["l"] + i["r"]
@@ -305,10 +316,22 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build", help="make a page from a change file")
     b.add_argument("change"); b.add_argument("page")
+    w = sub.add_parser("show", help="open the window on a change file, or update it")
+    w.add_argument("change"); w.add_argument("--open", default="", metavar="ID", help="what to open: look:0, a move id or a file pair id")
+    sub.add_parser("looking", help="say what the reader has open")
     s = sub.add_parser("start", help="write a starter change file for a pull request")
     s.add_argument("url"); s.add_argument("change"); s.add_argument("--repo", required=True, help="a local clone")
     a = p.parse_args()
-    build(a.change, a.page) if a.cmd == "build" else start(a.url, a.repo, a.change)
+    if a.cmd == "build":
+        build(a.change, a.page)
+    elif a.cmd == "show":
+        spec, data = load(a.change)
+        summary(a.change, data)
+        window.show(spec, data, a.change, a.open)
+    elif a.cmd == "looking":
+        window.looking()
+    else:
+        start(a.url, a.repo, a.change)
 
 
 if __name__ == "__main__":

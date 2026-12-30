@@ -1,0 +1,236 @@
+/// The map: files or types on each side, joined by ribbons as wide as the code that went between them.
+namespace artery
+
+const SLOT: f32 = 32.0
+const GAP: f32 = 8.0
+const THIN: f32 = 2.5
+
+pub struct Node { key: str, size: u64, ribs: Vec<u64>, joined: bool = false, rank: u64 = 0u64, y: f32 = 0.0, h: f32 = 0.0 }
+
+pub struct Rib {
+    target: Target
+    part: Part
+    /// Indexes into the two columns.
+    a: Option<u64>
+    b: Option<u64>
+    lit: bool
+    ay: f32 = 0.0
+    ah: f32 = 0.0
+    by: f32 = 0.0
+    bh: f32 = 0.0
+}
+
+pub struct Map { old: Vec<Node>, new: Vec<Node>, ribs: Vec<Rib>, h: f32, any_lit: bool }
+
+priv fn node_at(mut nodes: Vec<Node>, key: str, size: u64) -> u64 {
+    for i in 0..nodes.len() {
+        if nodes[i].key == key {
+            nodes[i].size += size
+            return i
+        }
+    }
+    nodes.push(Node { key: key.clone(), size, ribs: [] })
+    nodes.len() - 1
+}
+
+priv fn rank(mut nodes: Vec<Node>, keys: Vec<u64>) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for i in 0..nodes.len() { order.push(i) }
+    order.sort_by { i, j => keys[i].cmp(keys[j]) }
+    for k in 0..order.len() { nodes[order[k]].rank = k }
+    order
+}
+
+const LAST: u64 = 1000000u64
+
+priv fn biggest_first(size: u64) -> u64 { LAST - std.num.min<u64>(size, LAST) }
+
+/// Stack one column. Within a file, ribbons are in the order of what they join, so few cross.
+priv fn place(mut m: Map, order: Vec<u64>, old: bool, scale: f32) -> f32 {
+    let y: f32 = 4.0
+    let keys: Vec<u64> = []
+    for r in m.ribs {
+        let other = if old { if r.b is .Some(k) { m.new[k].rank } else { LAST } } else { if r.a is .Some(k) { m.old[k].rank } else { LAST } }
+        keys.push(other * 10u64 + r.part.kind)
+    }
+    for i in order {
+        let mine = if old { m.old[i].ribs.clone() } else { m.new[i].ribs.clone() }
+        mine.sort_by { x, z => keys[x].cmp(keys[z]) }
+        let h: f32 = 0.0
+        for k in mine {
+            let n = if old { m.ribs[k].part.old } else { m.ribs[k].part.new }
+            let t = std.num.max<f32>(THIN, n.to_f32() * scale)
+            if old {
+                m.ribs[k].ay = y + h
+                m.ribs[k].ah = t
+            } else {
+                m.ribs[k].by = y + h
+                m.ribs[k].bh = t
+            }
+            h += t + 1.0
+        }
+        if old {
+            m.old[i].y = y
+            m.old[i].h = h - 1.0
+        } else {
+            m.new[i].y = y
+            m.new[i].h = h - 1.0
+        }
+        y += std.num.max<f32>(h - 1.0, SLOT) + GAP
+    }
+    y
+}
+
+pub fn State.map(s: State, room: f32) -> Map {
+    let old: Vec<Node> = []
+    let new: Vec<Node> = []
+    let ribs: Vec<Rib> = []
+    let here = s.current()
+    let lit_items = if here is .Some(t) { s.lit(t) } else { [] }
+    let any_lit = false
+    for f in s.map_flows(s.mode) {
+        for p in f.parts {
+            let a: Option<u64> = .None
+            let b: Option<u64> = .None
+            if !f.old.is_empty() && (p.old > 0 || !f.new.is_empty()) { a = .Some(node_at(mut old, f.old, p.old)) }
+            if !f.new.is_empty() && (p.new > 0 || !f.old.is_empty()) { b = .Some(node_at(mut new, f.new, p.new)) }
+            let lit = if here is .Some(t) { t == f.target } else { false }
+            for i in p.items { if lit_items.contains(i) { lit = true } }
+            if lit { any_lit = true }
+            let k = ribs.len()
+            if a is .Some(i) {
+                old[i].ribs.push(k)
+                if b is .Some(_) { old[i].joined = true }
+            }
+            if b is .Some(i) { new[i].ribs.push(k) }
+            ribs.push(Rib { target: f.target, part: Part { kind: p.kind, old: p.old, new: p.new, name: p.name.clone(), items: p.items.clone() }, a, b, lit })
+        }
+    }
+    let keys: Vec<u64> = []
+    for n in old { keys.push(biggest_first(n.size) + if n.joined { 0u64 } else { LAST * 10u64 }) }
+    let left = rank(mut old, keys)
+    keys = []
+    for n in new {
+        let pull = 0u64
+        let weight = 0u64
+        for k in n.ribs {
+            if ribs[k].a is .Some(i) {
+                pull += old[i].rank * 1000u64 * (ribs[k].part.new + 1)
+                weight += ribs[k].part.new + 1
+            }
+        }
+        keys.push((if weight == 0 { LAST } else { pull / weight }) * LAST * 10u64 + biggest_first(n.size))
+    }
+    let right = rank(mut new, keys)
+    let l = 0u64
+    let r = 0u64
+    for n in old { l += n.size }
+    for n in new { r += n.size }
+    let rows = std.num.max<u64>(old.len(), new.len()).to_f32()
+    let most = std.num.max<u64>(std.num.max<u64>(l, r), 1u64).to_f32()
+    let scale = (std.num.max<f32>(room, rows * (SLOT + GAP)) - rows * GAP) / most
+    scale = std.num.clamp(scale, 0.02, if s.mode == .Types { 14.0 } else { 3.0 })
+    let m = Map { old: move old, new: move new, ribs: move ribs, h: 0.0, any_lit }
+    let ha = place(mut m, left, true, scale)
+    let hb = place(mut m, right, false, scale)
+    m.h = std.num.max<f32>(ha, hb)
+    m
+}
+
+/// Where to scroll the map so what is open can be seen. `y` is where it is now.
+pub fn Map.reveal(m: Map, y: f32, h: f32) -> f32 {
+    let top: f32 = 100000.0
+    let end: f32 = 0.0
+    for r in m.ribs {
+        if !r.lit { continue }
+        if r.a is .Some(_) {
+            top = std.num.min<f32>(top, r.ay)
+            end = std.num.max<f32>(end, r.ay + r.ah)
+        }
+        if r.b is .Some(_) {
+            top = std.num.min<f32>(top, r.by)
+            end = std.num.max<f32>(end, r.by + r.bh)
+        }
+    }
+    let max = std.num.max<f32>(m.h - h, 0.0)
+    let to = y
+    if end > 0.0 {
+        if end + 20.0 > y + h { to = end + 20.0 - h }
+        if top - 20.0 < to { to = top - 20.0 }
+    }
+    std.num.clamp(to, 0.0, max)
+}
+
+priv fn strength(s: State, m: Map, r: Rib) -> f32 {
+    let quiet = r.part.kind == MOVED
+    let a: f32 = if quiet { 0.3 } else { 0.26 }
+    if s.reviewed(r.target) { a = 0.07 }
+    if m.any_lit { a = if r.lit { if quiet { 0.8 } else { 0.95 } } else { a * 0.35 } }
+    if s.hover == (Act.Go { to: r.target }) { a = std.num.min<f32>(a + 0.25, 1.0) }
+    a
+}
+
+/// Name, size and kind or folder for one file or type.
+priv fn State.node_text(s: State, n: Node, old: bool) -> (str, str, str) {
+    if s.mode == .Types {
+        if s.doc.types is .Some(t) {
+            if index(n.key) is .Some(i) {
+                let x: view Type = if old { t.old[i] } else { t.new[i] }
+                return (x.name.clone(), many(n.size, "member"), x.kind.clone())
+            }
+        }
+    }
+    let dir = folder(n.key)
+    (base(n.key), many(n.size, "line"), if dir.is_empty() { "top folder" } else { dir })
+}
+
+pub fn State.draw_map(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect, scroll: f32) -> Sheet {
+    let p = Sheet { at, full: m.h }
+    let side = std.num.min<f32>(260.0, at.w * 0.24)
+    let x1 = side
+    let x2 = at.w - side
+    let left = ui.Font.aligned(12.5, ui.FACE_REGULAR, ui.TextAlign.Right)
+    let left_small = ui.Font.aligned(11.0, ui.FACE_REGULAR, ui.TextAlign.Right)
+    for old in [true, false] {
+        for i in 0..(if old { m.old.len() } else { m.new.len() }) {
+            let n: view Node = if old { m.old[i] } else { m.new[i] }
+            let y = n.y - scroll
+            if !p.sees(y, std.num.max<f32>(n.h, SLOT)) { continue }
+            let (name, size, more) = s.node_text(n, old)
+            let room = side - 28.0
+            name = fit(mut v, name, plain(12.5), room, false)
+            let under = "$size, "
+            under.push(fit(mut v, more, plain(11.0), room - v.measure_text(under, plain(11.0)) - 4.0, true))
+            if old {
+                p.tile(x1, y, 4.0, n.h, ink(MUTED))
+                p.label(20.0, y - 2.0, room, name, left, ink(TEXT))
+                p.label(20.0, y + 14.0, room, under, left_small, ink(MUTED))
+            } else {
+                p.tile(x2 - 4.0, y, 4.0, n.h, ink(MUTED))
+                p.label(x2 + 8.0, y - 2.0, room, name, plain(12.5), ink(TEXT))
+                p.label(x2 + 8.0, y + 14.0, room, under, plain(11.0), ink(MUTED))
+            }
+        }
+    }
+    for front in [false, true] {
+        for r in m.ribs {
+            if r.lit != front { continue }
+            let color = hue(r.part.kind).with_alpha(strength(s, m, r))
+            let ay = r.ay - scroll
+            let by = r.by - scroll
+            let act = Act.Go { to: r.target }
+            let shape = Ribbon { x0: x1 + 6.0, x1: x2 - 6.0, a0: ay, a1: ay + r.ah, b0: by, b1: by + r.bh, color }
+            if r.a is .None { shape = Ribbon { x0: x2 - 50.0, x1: x2 - 6.0, a0: by + r.bh * 0.5, a1: by + r.bh * 0.5, b0: by, b1: by + r.bh, color, curved: false } }
+            if r.b is .None { shape = Ribbon { x0: x1 + 6.0, x1: x1 + 50.0, a0: ay, a1: ay + r.ah, b0: ay + r.ah * 0.5, b1: ay + r.ah * 0.5, color, curved: false } }
+            p.ribbons.push(shape)
+            p.hits.push(Hit { act, shape, slack: 4.0 })
+            if r.a is .Some(_) && r.b is .Some(_) && r.bh >= 14.0 {
+                let room = (x2 - x1) * 0.6
+                let name = fit(mut v, r.part.name, plain(11.5), room, false)
+                let dim = m.any_lit && !r.lit
+                p.label(x2 - 16.0 - room, by + r.bh * 0.5 - 8.0, room, name, ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), ink(if r.lit && r.part.kind != MOVED { BG } else if dim { MUTED } else { TEXT }))
+            }
+        }
+    }
+    p
+}

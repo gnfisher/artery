@@ -50,7 +50,7 @@ footer{border-top:1px solid var(--line);padding:4px 24px;display:flex;gap:16px;c
 <header><h1 id="title"></h1><span class="sm mut" id="facts"></span><span class="sp"></span><span class="sm mut" id="prog" aria-live="polite"></span><div class="seg" id="modes" role="group" aria-label="Map"></div><button class="b sm" id="theme">Light / dark</button></header>
 <main><section id="map" aria-label="Map"><div class="top" id="top"></div><div class="legend sm mut"><div id="key"></div><div id="also"></div></div><svg id="s" role="group" aria-label="Where code went"></svg></section>
 <div id="kept"></div><section id="detail" aria-label="Detail"></section></main>
-<footer class="sm"><span><kbd>[</kbd> <kbd>]</kbd> back, forward</span><span><kbd>k</kbd> keep</span><span><kbd>r</kbd> mark reviewed</span><span><kbd>Esc</kbd> clear</span></footer>
+<footer class="sm"><span><kbd>]</kbd> next</span><span><kbd>[</kbd> previous</span><span><kbd>k</kbd> keep</span><span><kbd>r</kbd> mark reviewed</span><span><kbd>Esc</kbd> clear</span></footer>
 <script type="application/json" id="data">__DATA__</script>
 <script>
 const D=JSON.parse(document.getElementById('data').textContent);
@@ -96,6 +96,7 @@ if(T){
 const need=[...D.look.map(l=>l.id),...D.groups.filter(g=>!g.quiet).map(g=>g.id),...['names:files','names:tests'].filter(k=>V[k])];
 const steps=m=>[...(m==='files'?D.look.map(l=>l.id):[]),...shown[m].map(g=>g.id),...['more:'+m,'names:'+m].filter(k=>V[k])];
 const parts=k=>V[k].list||(need.includes(k)?[k]:[]),isDone=k=>parts(k).length>0&&parts(k).every(x=>done.has(x));
+const READ=[...steps('files'),...steps('tests')];
 const sig={};need.forEach(k=>{const v=V[k],ids=v.items||v.closed.flatMap(g=>g.items);sig[k]=hash(v.t+v.n+JSON.stringify(ids.map(i=>[I[i].blocks,I[i].quiet])))});
 const KEY='artery:'+(D.link.url||D.title);
 let done=new Set(),kept=[];
@@ -201,6 +202,7 @@ function save(){if(at>=0)hist[at].y=$('detail').scrollTop}
 function open(){const v=V[cur()];if(v.mode)setMode(v.mode);else{const on=m=>{const was=mode;mode=m;const y=flows().some(p=>p.parts.some(q=>q.ids.some(i=>v.lit.includes(i))));mode=was;return y};const m=[mode,'files','tests'].find(on);if(m)setMode(m)}document.body.dataset.pane='detail';render();$('detail').scrollTop=hist[at].y}
 function go(id){if(!V[id])return;if(id!==cur()){save();if(!(clr&&at>=0&&hist[at].id===id)){hist=hist.slice(0,at+1);hist.push({id,y:0});at++}clr=false}open()}
 function step(n){if(clr){clr=false;open();return}if(!hist[at+n])return;save();at+=n;open()}
+function next(n){if(clr&&at>=0){step(0);return}const o=mode==='types'?tflow.map(f=>f.id):READ;for(let i=at;i>=0;i--){const k=o.indexOf(hist[i].id);if(k<0)continue;go(n<0&&i!==at?o[k]:o[k+n]);reveal();return}go(o[0]);reveal()}
 function keep(){const i=cur();if(!i)return;if(kept.includes(i))kept=kept.filter(k=>k!==i);else if(kept.length<5)kept.push(i);else{$('kp').textContent='5 kept already';return}store();bar();$('kp').textContent=kept.includes(i)?'Kept':'Keep'}
 const rv=i=>isDone(i)?'Reviewed':V[i].list?'Mark all reviewed':'Mark reviewed';
 function rev(){const i=cur();if(!i||!parts(i).length)return;const on=!isDone(i);parts(i).forEach(k=>on?done.add(k):done.delete(k));store();bar();draw();if(V[i].list)detail();else $('rv').textContent=rv(i)}
@@ -213,7 +215,7 @@ document.addEventListener('click',e=>{
 document.addEventListener('keydown',e=>{
  const g=e.target.closest&&e.target.closest('g[data-go]');if(g&&(e.key==='Enter'||e.key===' ')){e.preventDefault();go(g.dataset.go);const n=[...document.querySelectorAll('g[data-go]')].find(x=>x.dataset.go===g.dataset.go);if(n)n.focus();return}
  if(e.metaKey||e.ctrlKey||e.altKey||(e.target.matches&&e.target.matches('textarea')&&e.key!=='Escape'))return;
- if(e.key==='[')step(-1);if(e.key===']')step(1);if(e.key==='k')keep();if(e.key==='r')rev();if(e.key==='Escape'){save();clr=true;pane('map');render()}});
+ if(e.key==='[')next(-1);if(e.key===']')next(1);if(e.key==='k')keep();if(e.key==='r')rev();if(e.key==='Escape'){save();clr=true;pane('map');render()}});
 $('theme').onclick=()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'':'dark'};
 if(matchMedia('(prefers-color-scheme:dark)').matches)document.documentElement.dataset.theme='dark';
 document.title=D.title;$('title').textContent=D.title;

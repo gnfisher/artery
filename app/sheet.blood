@@ -1,0 +1,199 @@
+/// Shapes to paint and places to click, worked out once per frame. What is drawn and what can be
+/// clicked come from the same numbers.
+namespace artery
+
+pub const BG: u32 = 0x111111u32
+pub const PANEL: u32 = 0x191919u32
+pub const HOVER: u32 = 0x222222u32
+pub const SELECTED: u32 = 0x2a2a2au32
+pub const RULE: u32 = 0x3a3a3au32
+pub const MUTED: u32 = 0xb4b4b4u32
+pub const TEXT: u32 = 0xeeeeeeu32
+pub const ACCENT: u32 = 0x70b8ffu32
+pub const HUES: [u32; 8] = [0x747a87u32, 0x5ed7feu32, 0xfaad00u32, 0xb98cffu32, 0xb5e6aau32, 0xe0603au32, 0x747a87u32, 0x747a87u32]
+
+pub fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+pub fn hue(kind: u64) -> ui.Color { ink(HUES[kind]) }
+
+pub fn plain(size: f32) -> ui.Font { ui.Font.sized(size, ui.FACE_REGULAR) }
+pub fn strong(size: f32) -> ui.Font { ui.Font.sized(size, ui.FACE_SEMIBOLD) }
+pub fn mono(size: f32) -> ui.Font { ui.Font.sized(size, ui.FACE_MONO) }
+
+@derive(Copy)
+pub struct Tile { at: ui.Rect, fill: ui.Color, radius: f32 = 0.0, edge: f32 = 0.0, edge_color: ui.Color }
+
+pub struct Label { at: ui.Rect, text: str, color: ui.Color, font: ui.Font }
+
+/// A ribbon from height `a0..a1` at `x0` to height `b0..b1` at `x1`. With `a0 == a1` it is a point.
+@derive(Copy)
+pub struct Ribbon { x0: f32, x1: f32, a0: f32, a1: f32, b0: f32, b1: f32, color: ui.Color, curved: bool = true }
+
+@derive(Copy)
+pub struct Hit { act: Act, shape: Ribbon, slack: f32 = 0.0 }
+
+pub struct Sheet {
+    at: ui.Rect
+    tiles: Vec<Tile> = []
+    labels: Vec<Label> = []
+    ribbons: Vec<Ribbon> = []
+    hits: Vec<Hit> = []
+    /// Height of everything on it, seen or not.
+    full: f32 = 0.0
+    /// Longest code line in view, in characters.
+    widest: u64 = 0u64
+}
+
+priv fn ease(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+
+/// Top and bottom of the ribbon at `x`.
+pub fn Ribbon.span(r: Ribbon, x: f32) -> (f32, f32) {
+    let t = std.num.clamp((x - r.x0) / std.num.max<f32>(r.x1 - r.x0, 0.01), 0.0, 1.0)
+    let k = if r.curved { ease(t) } else { t }
+    (r.a0 + (r.b0 - r.a0) * k, r.a1 + (r.b1 - r.a1) * k)
+}
+
+pub fn Sheet.sees(p: Sheet, y: f32, h: f32) -> bool { y < p.at.h && y + h > 0.0 }
+
+pub fn Sheet.tile(mut p: Sheet, x: f32, y: f32, w: f32, h: f32, fill: ui.Color) {
+    if p.sees(y, h) { p.tiles.push(Tile { at: ui.Rect.new(x, y, w, h), fill, edge_color: fill }) }
+}
+
+pub fn Sheet.panel(mut p: Sheet, x: f32, y: f32, w: f32, h: f32, fill: u32, edge: u32, edge_w: f32) {
+    if p.sees(y, h) { p.tiles.push(Tile { at: ui.Rect.new(x, y, w, h), fill: ink(fill), radius: 6.0, edge: edge_w, edge_color: ink(edge) }) }
+}
+
+pub fn Sheet.label(mut p: Sheet, x: f32, y: f32, w: f32, text: str, font: ui.Font, color: ui.Color) {
+    let h = font.effective_pt() * 1.5
+    if p.sees(y, h) && !text.is_empty() { p.labels.push(Label { at: ui.Rect.new(x, y, w, h), text: text.clone(), color, font }) }
+}
+
+pub fn Sheet.click(mut p: Sheet, x: f32, y: f32, w: f32, h: f32, act: Act) {
+    if p.sees(y, h) { p.hits.push(Hit { act, shape: Ribbon { x0: x, x1: x + w, a0: y, a1: y + h, b0: y, b1: y + h, color: ink(BG) } }) }
+}
+
+/// What is under a point given in window coordinates, the last painted first. Thin ribbons can be missed by a little.
+pub fn Sheet.pick(p: Sheet, wx: f32, wy: f32) -> Act {
+    let x = wx - p.at.x
+    let y = wy - p.at.y
+    if x < 0.0 || y < 0.0 || x >= p.at.w || y >= p.at.h { return .None }
+    let best: f32 = 1000.0
+    let act: Act = .None
+    for h in p.hits {
+        if x < h.shape.x0 || x > h.shape.x1 { continue }
+        let (a, b) = h.shape.span(x)
+        if !p.sees(a, b - a) { continue }
+        let off = if y < a { a - y } else if y > b { y - b } else { 0.0 }
+        if off <= h.slack && off <= best {
+            best = off
+            act = h.act
+        }
+    }
+    act
+}
+
+// ---------- text that fits ----------
+
+/// Characters `from..to` of the text.
+pub fn cut(text: str, from: u64, to: u64) -> str {
+    let out = ""
+    let n = 0u64
+    let start = 0u64
+    let end = text.len()
+    let i = 0u64
+    while i < text.len() {
+        if n == from { start = i }
+        if n == to { end = i }
+        i += 1
+        while i < text.len() && !text.is_char_boundary(i) { i += 1 }
+        n += 1
+    }
+    if from >= n || start >= end { return out }
+    text[start..end].clone()
+}
+
+pub fn count(text: str) -> u64 {
+    let n = 0u64
+    for i in 0..text.len() { if text.is_char_boundary(i) { n += 1 } }
+    n
+}
+
+/// The text, shortened to the room there is. `tail` keeps the end, which is what matters in a path.
+pub fn fit(mut v: ui.View<Msg>, text: str, font: ui.Font, room: f32, tail: bool) -> str {
+    let w = v.measure_text(text, font)
+    if w <= room { return text.clone() }
+    let n = count(text)
+    let keep = std.num.max<f32>(room / w * n.to_f32() - 3.0, 1.0).to_u64()
+    let out = ""
+    for _ in 0..8 {
+        out = if tail { "...${cut(text, n - keep, n)}" } else { "${cut(text, 0, keep)}..." }
+        if keep <= 2 || v.measure_text(out, font) <= room { break }
+        keep -= 2
+    }
+    out
+}
+
+/// Words wrapped to `w`. Returns the height used.
+pub fn Sheet.words(mut p: Sheet, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, words: Vec<Word>, size: f32, color: ui.Color, max_lines: u64) -> f32 {
+    if words.is_empty() { return 0.0 }
+    let step = size * 1.55
+    let space = size * 0.27
+    let at: f32 = 0.0
+    let line = 0u64
+    for word in words {
+        if word.look == 3 {
+            line += 1
+            at = 0.0
+            continue
+        }
+        let font = if word.look == 1 { mono(size - 0.5) } else if word.look == 2 { strong(size) } else { plain(size) }
+        let wide = v.measure_text(word.text, font)
+        if word.gap && at > 0.0 { at += space }
+        if at > 0.0 && at + wide > w {
+            line += 1
+            at = 0.0
+        }
+        if line >= max_lines { return max_lines.to_f32() * step }
+        let ty = y + line.to_f32() * step
+        if word.look == 1 { p.tile(x + at - 2.0, ty, wide + 4.0, size * 1.45, ink(SELECTED)) }
+        p.label(x + at, ty, wide + 4.0, word.text, font, if word.look == 0 { color } else { ink(TEXT) })
+        at += wide
+    }
+    (line + 1).to_f32() * step
+}
+
+pub fn Sheet.button(mut p: Sheet, mut v: ui.View<Msg>, x: f32, y: f32, text: str, act: Act, hover: Act, on: bool) -> f32 {
+    let w = v.measure_text(text, plain(12.0)) + 20.0
+    let fill = if on { SELECTED } else if hover == act { HOVER } else { PANEL }
+    p.panel(x, y, w, 26.0, fill, if on { MUTED } else { RULE }, 1.0)
+    p.label(x + 10.0, y + 5.0, w, text, plain(12.0), ink(if on || hover == act { TEXT } else { MUTED }))
+    p.click(x, y, w, 26.0, act)
+    w
+}
+
+// ---------- paint ----------
+
+
+pub fn Sheet.paint(p: Sheet, mut v: ui.View<Msg>, name: str) {
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack(name, ui.Box { w: .Fixed(p.at.w), h: .Fixed(std.num.max<f32>(p.at.h, 0.0)), style: clip }) { mut v =>
+        for t in p.tiles { let _ = v.paint_rect(ui.PaintRect { at: t.at, fill: t.fill, radius: t.radius, border_w: t.edge, border_color: t.edge_color }) }
+        for r in p.ribbons {
+            let n = if r.curved { std.num.max<u64>(std.num.min<u64>(((r.x1 - r.x0) / 8.0).to_u64(), 64u64), 16u64) } else { 1u64 }
+            let x = r.x0
+            let (a0, a1) = r.span(x)
+            for i in 0..n {
+                let x1 = r.x0 + (r.x1 - r.x0) * (i + 1).to_f32() / n.to_f32()
+                let (b0, b1) = r.span(x1)
+                v.tri(ui.engine.tri_solid(x, a0, x1, b0, x1, b1, r.color, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA))
+                v.tri(ui.engine.tri_solid(x, a0, x1, b1, x, a1, r.color, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA))
+                x = x1
+                a0 = b0
+                a1 = b1
+            }
+        }
+        // A box's triangles are drawn over its own text, so text needs a later box.
+        v.stack("$name text", ui.Box { w: .Fixed(p.at.w), h: .Fixed(std.num.max<f32>(p.at.h, 0.0)) }) { mut v =>
+            for t in p.labels { let _ = v.paint_text(t.text, ui.PaintText { at: t.at, color: t.color, font: t.font }) }
+        }
+    }
+}

@@ -1,0 +1,279 @@
+/// What opens below the map: notes, code before and after, and members of types.
+namespace artery
+
+const JOIN: f32 = 48.0
+const TYPE_JOIN: f32 = 96.0
+const ROW: f32 = 18.0
+const HEAD: f32 = 30.0
+const MEMBER: f32 = 26.0
+
+const QUIET_FOLD: u64 = 1000000000u64
+const GROUP_FOLD: u64 = 2000000000u64
+
+/// Where the next thing goes. `y` already has the scroll taken off.
+struct Pen {
+    p: Sheet
+    y: f32
+    char_w: f32
+    /// Points that code is scrolled sideways.
+    across: f32
+}
+
+priv fn change_count(old: u64, new: u64) -> str { "$old removed, $new added" }
+
+priv fn Pen.line(mut c: Pen, s: State, x: f32, y: f32, w: f32, l: Line, old: bool) {
+    let tint: ui.Color = match l.state {
+        1u64 => hue(GONE).with_alpha(0.09)
+        2u64 => hue(NEW).with_alpha(0.055)
+        3u64 => hue(REWORK).with_alpha(0.03)
+        _ => ink(PANEL)
+    }
+    if l.state == 1 || l.state == 2 || l.state == 3 { c.p.tile(x + 1.0, y, w - 2.0, ROW, tint) }
+    let sign = match l.state { 1u64 => "-", 2u64 => "+", 3u64 => "~", _ => "" }
+    let gutter = c.char_w * 5.0 + 8.0
+    c.p.label(x, y + 1.0, gutter - 6.0, "${l.n}", ui.Font.aligned(11.0, ui.FACE_MONO, ui.TextAlign.Right), ink(0x808080u32))
+    c.p.label(x + gutter, y + 1.0, 12.0, sign, mono(12.0), ink(MUTED))
+    let left = x + gutter + c.char_w * 2.0
+    let room = std.num.max<f32>((x + w - left) / c.char_w - 1.0, 0.0).to_u64()
+    let from = (c.across / c.char_w).to_u64()
+    let col = 0u64
+    for q in l.pieces {
+        let n = count(q.text)
+        let a = std.num.max<u64>(col, from)
+        let b = std.num.min<u64>(col + n, from + room)
+        if a < b {
+            let px = left + (a - from).to_f32() * c.char_w
+            let wide = (b - a).to_f32() * c.char_w
+            if q.hot && l.state == 3 { c.p.tile(px, y, wide, ROW, hue(if old { GONE } else { NEW }).with_alpha(if old { 0.36 } else { 0.2 })) }
+            c.p.label(px, y + 1.0, wide + 8.0, cut(q.text, a - col, b - col), mono(12.0), ink(if l.soft { 0x9a9a9au32 } else { TEXT }))
+        }
+        col += n
+    }
+    c.p.widest = std.num.max<u64>(c.p.widest, col + 1)
+}
+
+/// Lines `from..to` starting at `y`. Only those in view are drawn.
+priv fn Pen.lines(mut c: Pen, s: State, x: f32, y: f32, w: f32, side: Side, from: u64, to: u64, old: bool) -> f32 {
+    if from >= to { return 0.0 }
+    let n = to - from
+    let first = std.num.min<u64>(std.num.max<f32>((0.0 - y) / ROW, 0.0).to_u64(), n)
+    let last = std.num.min<u64>(std.num.max<f32>((c.p.at.h - y) / ROW + 1.0, 0.0).to_u64(), n)
+    for i in first..last { c.line(s, x, y + i.to_f32() * ROW, w, side.lines[from + i], old) }
+    n.to_f32() * ROW
+}
+
+/// One side of a block. Returns its height.
+priv fn Pen.card(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, y: f32, w: f32, side: Side, b: Block, old: bool, source: Act) -> f32 {
+    let two = b.old is .Some(_) && b.new is .Some(_)
+    let h = HEAD + 6.0
+    let at = 0u64
+    if two {
+        for i in 0..b.folds.len() {
+            let f = b.folds[i]
+            let (from, to) = if old { (f.a0, f.a1) } else { (f.b0, f.b1) }
+            h += (from - at).to_f32() * ROW + ROW + 4.0
+            if s.unfolded.contains(b.id * 1000u64 + i) { h += (to - from + 1).to_f32() * ROW }
+            at = to + 1
+        }
+    }
+    h += (side.lines.len() - at).to_f32() * ROW
+    c.p.panel(x, y, w, h, PANEL, RULE, 1.0)
+    let when = "${if old { "before" } else { "after" }}, ${span(side)}"
+    let ww = v.measure_text(when, plain(11.5)) + 4.0
+    let path = fit(mut v, side.path, plain(12.0), w - ww - 34.0, true)
+    let link = !side.url.is_empty()
+    if c.p.sees(y, HEAD) {
+        c.p.label(x + 12.0, y + 6.0, w, path, plain(12.0), ink(if link && s.hover == source { ACCENT } else { TEXT }))
+        c.p.label(x + w - ww - 10.0, y + 6.0, ww + 6.0, when, plain(11.5), ink(MUTED))
+        if link { c.p.click(x, y, w, HEAD, source) }
+    }
+    let cy = y + HEAD
+    at = 0u64
+    if two {
+        for i in 0..b.folds.len() {
+            let f = b.folds[i]
+            let (from, to) = if old { (f.a0, f.a1) } else { (f.b0, f.b1) }
+            cy += c.lines(s, x, cy, w, side, at, from, old)
+            let act = Act.Unfold { id: b.id * 1000u64 + i }
+            let open = s.unfolded.contains(b.id * 1000u64 + i)
+            c.p.tile(x + 1.0, cy + 2.0, w - 2.0, ROW, ink(if s.hover == act { SELECTED } else { HOVER }))
+            c.p.label(x + 12.0, cy + 3.0, w, if open { "Hide ${to - from + 1} matching lines" } else { "${to - from + 1} matching lines" }, plain(11.0), ink(MUTED))
+            c.p.click(x, cy, w, ROW + 4.0, act)
+            cy += ROW + 4.0
+            if open { cy += c.lines(s, x, cy, w, side, from, to + 1, old) }
+            at = to + 1
+        }
+    }
+    let _ = c.lines(s, x, cy, w, side, at, side.lines.len(), old)
+    h
+}
+
+priv fn Pen.block(mut c: Pen, mut v: ui.View<Msg>, s: State, b: Block, kind: u64, item: u64, quiet: bool, ix: u64) {
+    let wide = c.p.at.w - PAD * 2.0
+    if b.old is .Some(l) {
+        if b.new is .Some(r) {
+            let w = (wide - JOIN) * 0.5
+            let ha = c.card(mut v, s, PAD, c.y, w, l, b, true, .Source { item, quiet, block: ix, new: false })
+            let hb = c.card(mut v, s, PAD + w + JOIN, c.y, w, r, b, false, .Source { item, quiet, block: ix, new: true })
+            let h = std.num.max<f32>(ha, hb)
+            if c.p.sees(c.y, h) { c.p.ribbons.push(Ribbon { x0: PAD + w, x1: PAD + w + JOIN, a0: c.y, a1: c.y + ha, b0: c.y, b1: c.y + hb, color: hue(kind).with_alpha(if quiet || kind == MOVED { 0.28 } else { 0.42 }) }) }
+            c.y += h + 14.0
+            return
+        }
+        c.y += c.card(mut v, s, PAD, c.y, std.num.min<f32>(wide, 1100.0), l, b, true, .Source { item, quiet, block: ix, new: false }) + 14.0
+    } else if b.new is .Some(r) {
+        c.y += c.card(mut v, s, PAD, c.y, std.num.min<f32>(wide, 1100.0), r, b, false, .Source { item, quiet, block: ix, new: true }) + 14.0
+    }
+}
+
+priv fn Pen.item(mut c: Pen, mut v: ui.View<Msg>, s: State, i: u64) {
+    let it: view Item = s.doc.items[i]
+    if c.p.sees(c.y, 24.0) {
+        c.p.tiles.push(Tile { at: ui.Rect.new(PAD, c.y + 5.0, 9.0, 9.0), fill: hue(it.kind), radius: 2.0, edge_color: hue(it.kind) })
+        c.p.label(PAD + 17.0, c.y, 1200.0, it.label, strong(13.0), ink(TEXT))
+        let about = if KINDS[it.kind] == it.label { "" } else { KINDS[it.kind].clone() }
+        if it.old + it.new > 0 { about = if about.is_empty() { change_count(it.old, it.new) } else { "$about, ${change_count(it.old, it.new)}" } }
+        c.p.label(PAD + 17.0 + v.measure_text(it.label, strong(13.0)) + 10.0, c.y + 1.0, 600.0, about, plain(12.0), ink(MUTED))
+    }
+    c.y += 26.0
+    if !it.note.is_empty() { c.y += c.p.words(mut v, PAD + 17.0, c.y, std.num.min<f32>(c.p.at.w - PAD * 2.0 - 17.0, 760.0), it.note, 13.0, ink(MUTED), 100u64) + 10.0 }
+    for k in 0..it.blocks.len() { c.block(mut v, s, it.blocks[k], it.kind, i, false, k) }
+    if !it.quiet.is_empty() {
+        let act = Act.Unfold { id: QUIET_FOLD + i }
+        // With nothing else to show, start open.
+        let open = s.unfolded.contains(QUIET_FOLD + i) != it.blocks.is_empty()
+        c.row(s, PAD, "${if open { "Hide names" } else { "Names" }}, imports and comments, ${many(it.quiet.len(), "place")}", "", act)
+        if open { for k in 0..it.quiet.len() { c.block(mut v, s, it.quiet[k], NAMES, i, true, k) } }
+    }
+    c.y += 14.0
+}
+
+priv fn Pen.row(mut c: Pen, s: State, x: f32, text: str, about: str, act: Act) {
+    let w = c.p.at.w - x - PAD
+    c.p.panel(x, c.y, w, 28.0, if s.hover == act { HOVER } else { BG }, RULE, 0.0)
+    c.p.label(x + 10.0, c.y + 5.0, w, text, plain(12.5), ink(if about.is_empty() { MUTED } else { TEXT }))
+    c.p.label(x, c.y + 6.0, w - 10.0, about, ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), ink(MUTED))
+    c.p.click(x, c.y, w, 28.0, act)
+    c.y += 32.0
+}
+
+priv fn Pen.group_row(mut c: Pen, s: State, g: u64, act: Act) {
+    let x: view Group = s.doc.groups[g]
+    let path = if x.new.is_empty() { x.old.clone() } else { x.new.clone() }
+    let done = if s.reviewed(.Group { i: g }) { "Reviewed, " } else { "" }
+    c.row(s, PAD, path, "$done${change_count(x.removed, x.added)}", act)
+}
+
+/// One type as a card of members. Returns its height.
+priv fn Pen.type_card(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, w: f32, all: Types, me: u64, other: Option<u64>, old: bool) -> f32 {
+    let t: view Type = if old { all.old[me] } else { all.new[me] }
+    let head = type_head(mut v, t, w)
+    let h = head + t.members.len().to_f32() * MEMBER + 6.0
+    c.p.panel(x, c.y, w, h, PANEL, RULE, 1.0)
+    c.p.label(x + 12.0, c.y + 8.0, w, t.name, strong(13.5), ink(TEXT))
+    c.p.label(x + 22.0 + v.measure_text(t.name, strong(13.5)), c.y + 9.0, w, "${t.kind}, ${if old { "before" } else { "after" }}", plain(11.5), ink(MUTED))
+    let _ = c.p.words(mut v, x + 12.0, c.y + 30.0, w - 24.0, t.does, 12.0, ink(MUTED), 20u64)
+    for i in 0..t.members.len() {
+        let m: view Member = t.members[i]
+        let y = c.y + head + i.to_f32() * MEMBER
+        if !c.p.sees(y, MEMBER) { continue }
+        let linked = false
+        let mine = false
+        let names: Vec<str> = []
+        for l in all.links {
+            if (if old { l.a == me && l.am == i } else { l.b == me && l.bm == i }) {
+                let far = if old { l.b } else { l.a }
+                linked = true
+                if other is .Some(k) { if k == far { mine = true } }
+                let name = if old { all.new[far].name.clone() } else { all.old[far].name.clone() }
+                if !names.contains(name) { names.push(move name) }
+            }
+        }
+        if other is .None && !linked { mine = true }
+        let about = if mine { m.note.clone() } else if linked { "${if old { "to" } else { "from" }} ${std.text.join(names, ", ")}" } else if old { "dropped" } else { "new" }
+        if m.item is .Some(k) {
+            let act = Act.Go { to: .Item { i: k } }
+            if s.hover == act { c.p.tile(x + 1.0, y, w - 2.0, MEMBER, ink(HOVER)) }
+            c.p.click(x, y, w, MEMBER, act)
+        }
+        let nw = std.num.min<f32>(v.measure_text(m.name, mono(12.0)), w * 0.6)
+        c.p.label(x + 12.0, y + 4.0, w, fit(mut v, m.name, mono(12.0), w * 0.6, false), mono(12.0), ink(if mine { TEXT } else { 0x808080u32 }))
+        c.p.label(x + 24.0 + nw, y + 5.0, w, fit(mut v, about, plain(11.5), w - nw - 40.0, false), plain(11.5), ink(if mine { MUTED } else { 0x808080u32 }))
+    }
+    h
+}
+
+priv fn type_head(mut v: ui.View<Msg>, t: Type, w: f32) -> f32 {
+    let none = Sheet { at: ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
+    let does = none.words(mut v, 0.0, 0.0, w - 24.0, t.does, 12.0, ink(MUTED), 20u64)
+    30.0 + does + 8.0
+}
+
+priv fn Pen.types(mut c: Pen, mut v: ui.View<Msg>, s: State, f: Flow) {
+    let .Some(t) = s.doc.types else { return }
+    let wide = c.p.at.w - PAD * 2.0
+    let a = index(f.old)
+    let b = index(f.new)
+    for n in t.notes { if n.a == a && n.b == b { c.y += c.p.words(mut v, PAD, c.y, std.num.min<f32>(wide, 760.0), n.text, 13.0, ink(MUTED), 100u64) + 12.0 } }
+    let w = (wide - TYPE_JOIN) * 0.5
+    let ha: f32 = 0.0
+    let hb: f32 = 0.0
+    if a is .Some(i) { ha = c.type_card(mut v, s, PAD, w, t, i, b, true) }
+    if b is .Some(i) { hb = c.type_card(mut v, s, if a is .Some(_) { PAD + w + TYPE_JOIN } else { PAD }, w, t, i, a, false) }
+    if a is .Some(i) {
+        if b is .Some(j) {
+            let ya = c.y + type_head(mut v, t.old[i], w)
+            let yb = c.y + type_head(mut v, t.new[j], w)
+            for l in t.links {
+                if l.a != i || l.b != j { continue }
+                let y0 = ya + l.am.to_f32() * MEMBER + 3.0
+                let y1 = yb + l.bm.to_f32() * MEMBER + 3.0
+                c.p.ribbons.push(Ribbon { x0: PAD + w, x1: PAD + w + TYPE_JOIN, a0: y0, a1: y0 + MEMBER - 6.0, b0: y1, b1: y1 + MEMBER - 6.0, color: hue(l.kind).with_alpha(if l.kind == MOVED { 0.34 } else { 0.5 }) })
+            }
+        }
+    }
+    c.y += std.num.max<f32>(ha, hb) + 12.0
+    c.p.label(PAD, c.y, 400.0, "Click a member to see its code.", plain(12.0), ink(MUTED))
+    c.y += 30.0
+}
+
+pub fn State.draw_detail(s: State, mut v: ui.View<Msg>, at: ui.Rect, scroll: f32, across: f32) -> Sheet {
+    let c = Pen { p: Sheet { at }, y: 14.0 - scroll, across, char_w: v.measure_text("0000000000", mono(12.0)) / 10.0 }
+    let .Some(t) = s.current() else {
+        let what = if s.doc.looks.is_empty() { "a ribbon" } else { "a sentence or a ribbon" }
+        c.p.label(PAD, 18.0, 900.0, "Click $what, or press ] to start reading. The code opens here and the map stays put.", plain(13.0), ink(MUTED))
+        return c.p
+    }
+    match t {
+        .Look { i } => {
+            c.y += c.p.words(mut v, PAD, c.y, std.num.min<f32>(at.w - PAD * 2.0, 820.0), s.doc.looks[i].text, 13.5, ink(TEXT), 100u64) + 16.0
+            for k in s.doc.looks[i].items { c.item(mut v, s, k) }
+        }
+        .Group { i } => for k in s.doc.groups[i].items { c.item(mut v, s, k) }
+        .Item { i } => c.item(mut v, s, i)
+        .Flow { i } => c.types(mut v, s, s.flows[i])
+        .More { tests } => {
+            c.p.label(PAD, c.y, 900.0, "These files have real edits that are too small to draw.", plain(13.0), ink(MUTED))
+            c.y += 30.0
+            for g in s.small(tests) { c.group_row(s, g, .Go { to: .Group { i: g } }) }
+        }
+        .Names { tests } => {
+            c.p.label(PAD, c.y, 900.0, "Nothing else changed in these files.", plain(13.0), ink(MUTED))
+            c.y += 30.0
+            for g in s.quiet(tests) {
+                c.group_row(s, g, .Unfold { id: GROUP_FOLD + g })
+                if s.unfolded.contains(GROUP_FOLD + g) { for k in s.doc.groups[g].items { c.item(mut v, s, k) } }
+            }
+        }
+        .Empty => {
+            c.p.label(PAD, c.y, 1000.0, "These files were renamed, are binary, are empty, or only changed permissions.", plain(13.0), ink(MUTED))
+            c.y += 30.0
+            for path in s.doc.empty {
+                c.p.label(PAD + 10.0, c.y, at.w, path, plain(12.5), ink(TEXT))
+                c.y += 24.0
+            }
+        }
+    }
+    c.p.full = c.y + scroll + 20.0
+    c.p
+}

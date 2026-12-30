@@ -1,0 +1,305 @@
+/// The whole window, and what the mouse and keys do.
+namespace artery
+
+const TOP: f32 = 46.0
+const BAR: f32 = 44.0
+const LEGEND: f32 = 34.0
+const FOOT: f32 = 28.0
+const PAD: f32 = 20.0
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Do { act: Act }
+    Hover { act: Act }
+    Step { forward: bool }
+    Clear
+    /// `from` is where the map was drawn, which differs from `map_y` when it moved to show something.
+    Map { dy: f32, from: f32, max: f32 }
+    Detail { dy: f32, dx: f32, max: f32, side: f32 }
+    Close
+}
+
+pub fn on(mut s: State, m: Msg) {
+    match m {
+        .Do { act } => s.act(act)
+        .Hover { act } => s.hover = act
+        .Step { forward } => s.step(forward)
+        .Clear => {
+            s.cleared = true
+            s.dirty = true
+        }
+        .Map { dy, from, max } => {
+            if s.follow { s.map_y = from }
+            s.follow = false
+            s.map_y = std.num.clamp(s.map_y + dy, 0.0, max)
+        }
+        .Detail { dy, dx, max, side } => {
+            if s.current() is .Some(_) {
+                s.visits[s.at].y = std.num.clamp(std.num.min<f32>(s.visits[s.at].y, max) + dy, 0.0, max)
+                s.side = std.num.clamp(s.side + dx, 0.0, side)
+            }
+        }
+        .Close => {}
+    }
+}
+
+priv fn State.draw_top(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
+    let p = Sheet { at }
+    let x = at.w - PAD
+    let modes: Vec<Mode> = []
+    for m in [Mode.Files, Mode.Types, Mode.Tests] { if s.has(m) { modes.push(m) } }
+    if modes.len() > 1 {
+        for i in 0..modes.len() {
+            let m = modes[modes.len() - 1 - i]
+            let name = match m { .Files => "Files", .Types => "Types", .Tests => "Tests" }
+            x -= v.measure_text(name, plain(12.0)) + 20.0
+            let _ = p.button(mut v, x, 10.0, name, .Mode { to: m }, s.hover, s.mode == m)
+            x -= 6.0
+        }
+    }
+    let (n, of) = s.progress()
+    let progress = "$n of $of reviewed"
+    x -= v.measure_text(progress, plain(12.0)) + 14.0
+    p.label(x, 15.0, 200.0, progress, plain(12.0), ink(MUTED))
+    let facts = "${s.doc.removed} removed, ${s.doc.added} added in ${many(s.doc.files, "file")}"
+    let fw = v.measure_text(facts, plain(12.0))
+    let lw = if s.doc.link.is_empty() { 0.0 } else { v.measure_text(s.doc.link, plain(12.0)) + 12.0 }
+    let room = std.num.max<f32>(x - PAD - fw - lw - 40.0, 120.0)
+    let title = fit(mut v, s.doc.title, strong(15.0), room, false)
+    p.label(PAD, 12.0, room + 20.0, title, strong(15.0), ink(TEXT))
+    let fx = PAD + v.measure_text(title, strong(15.0)) + 16.0
+    if lw > 0.0 {
+        p.label(fx, 15.0, lw, s.doc.link, plain(12.0), ink(ACCENT))
+        p.click(fx - 4.0, 8.0, lw, 30.0, .Site)
+    }
+    let last = if s.problem.is_empty() { facts } else { s.problem.clone() }
+    p.label(fx + lw, 15.0, x - fx - lw, last, plain(12.0), if s.problem.is_empty() { ink(MUTED) } else { hue(REWORK) })
+    p
+}
+
+/// The one thing to read first, and up to three more beside it.
+priv fn State.draw_looks(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
+    let p = Sheet { at }
+    let n = s.doc.looks.len()
+    if n == 0 { return p }
+    let here = s.current()
+    let wide = at.w - PAD * 2.0
+    let w = if n == 1 { wide } else { wide * 0.58 }
+    let act = Act.Go { to: .Look { i: 0 } }
+    let on = here == .Some(Target.Look { i: 0 })
+    p.panel(PAD, 0.0, w, at.h, if on { SELECTED } else if s.hover == act { HOVER } else { PANEL }, if on { TEXT } else { MUTED }, 2.0)
+    p.click(PAD, 0.0, w, at.h, act)
+    p.label(PAD + 16.0, 9.0, 300.0, if s.reviewed(.Look { i: 0 }) { "Look here first - reviewed" } else { "Look here first" }, plain(11.5), ink(MUTED))
+    p.label(PAD + 16.0, 25.0, w - 32.0, fit(mut v, s.doc.looks[0].title, strong(19.0), w - 32.0, false), strong(19.0), ink(TEXT))
+    let _ = p.words(mut v, PAD + 16.0, 53.0, w - 32.0, s.doc.looks[0].short, 12.5, ink(MUTED), 2u64)
+    let x = PAD + w + 14.0
+    let sw = wide - w - 14.0
+    let each = (at.h - 12.0) / 3.0
+    for i in 1..n {
+        let y = (i - 1).to_f32() * (each + 6.0)
+        let act = Act.Go { to: .Look { i } }
+        let on = here == .Some(Target.Look { i })
+        let done = s.reviewed(.Look { i })
+        p.panel(x, y, sw, each, if on { SELECTED } else if s.hover == act { HOVER } else { PANEL }, if on { MUTED } else { RULE }, 1.0)
+        p.click(x, y, sw, each, act)
+        let room = sw - 24.0 - if done { 70.0 } else { 0.0 }
+        p.label(x + 12.0, y + each * 0.5 - 9.0, room, fit(mut v, s.doc.looks[i].title, plain(13.0), room, false), plain(13.0), ink(TEXT))
+        if done { p.label(x, y + each * 0.5 - 8.0, sw - 12.0, "Reviewed", ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), ink(MUTED)) }
+    }
+    p
+}
+
+/// Under the map: what the colours mean, or what the pointer is on, and what was not drawn.
+priv fn State.draw_legend(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect) -> Sheet {
+    let p = Sheet { at }
+    let x = PAD
+    let on = false
+    if s.hover is .Go { to } {
+        for r in m.ribs { if r.target == to { on = true } }
+        if on {
+            let l = 0u64
+            let n = 0u64
+            let kinds: Vec<str> = []
+            for r in m.ribs {
+                if r.target != to { continue }
+                l += r.part.old
+                n += r.part.new
+                let k = KINDS[r.part.kind].clone()
+                if !kinds.contains(k) { kinds.push(move k) }
+            }
+            let title = s.title(to)
+            p.label(x, 9.0, 900.0, title, strong(12.0), ink(TEXT))
+            x += v.measure_text(title, strong(12.0)) + 12.0
+            let about = if s.mode == .Types { many(std.num.max<u64>(l, n), "member") } else { "$l removed, $n added" }
+            p.label(x, 9.0, 900.0, "$about. ${std.text.join(kinds, ", ")}", plain(12.0), ink(MUTED))
+            return p
+        }
+    }
+    for k in 0..6u64 {
+        let used = false
+        for r in m.ribs { if r.part.kind == k { used = true } }
+        if !used { continue }
+        p.tiles.push(Tile { at: ui.Rect.new(x, 13.0, 9.0, 9.0), fill: hue(k), radius: 2.0, edge_color: hue(k) })
+        p.label(x + 14.0, 9.0, 200.0, KINDS[k], plain(12.0), ink(MUTED))
+        x += v.measure_text(KINDS[k], plain(12.0)) + 30.0
+    }
+    if s.mode == .Types { return p }
+    let tests = s.mode == .Tests
+    let links: Vec<(Target, str)> = []
+    if (!tests || !s.has(.Files)) && !s.doc.empty.is_empty() { links.push((Target.Empty, "${many(s.doc.empty.len(), "file")} with no text to compare")) }
+    let quiet = s.quiet(tests).len()
+    if quiet > 0 { links.push((Target.Names { tests }, "${many(quiet, "file")} with only names, imports or comments")) }
+    let small = s.small(tests).len()
+    if small > 0 { links.push((Target.More { tests }, many(small, "smaller edit"))) }
+    let rx = at.w - PAD
+    for (t, name) in links {
+        rx -= v.measure_text(name, plain(12.0)) + 20.0
+        if rx < x + 70.0 { break }
+        let _ = p.button(mut v, rx, 4.0, name, .Go { to: t }, s.hover, s.current() == .Some(t))
+        rx -= 6.0
+    }
+    if !links.is_empty() && rx > x + 80.0 { p.label(rx - 74.0, 9.0, 80.0, "Not drawn", plain(12.0), ink(MUTED)) }
+    p
+}
+
+priv fn State.draw_bar(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
+    let p = Sheet { at }
+    p.tile(0.0, 0.0, at.w, 1.0, ink(RULE))
+    let .Some(t) = s.current() else { return p }
+    let x = at.w - PAD
+    let buttons: Vec<(Act, str, bool)> = []
+    if s.can_review(t) { buttons.push((Act.Review, if s.reviewed(t) { "Reviewed" } else { "Mark reviewed" }, s.reviewed(t))) }
+    buttons.push((Act.Keep, if s.is_kept(t) { "Kept" } else { "Keep" }, s.is_kept(t)))
+    buttons.push((Act.Copy, if s.copied { "Copied" } else { "Copy for chat" }, false))
+    for (act, name, on) in buttons {
+        x -= v.measure_text(name, plain(12.0)) + 20.0
+        let _ = p.button(mut v, x, 9.0, name, act, s.hover, on)
+        x -= 6.0
+    }
+    let left = PAD
+    if s.at > 0 { left += p.button(mut v, left, 9.0, "<", .Back, s.hover, false) + 6.0 }
+    if s.at + 1 < s.visits.len() { left += p.button(mut v, left, 9.0, ">", .Forward, s.hover, false) + 6.0 }
+    if left > PAD { left += 6.0 }
+    let room = std.num.max<f32>(x - left - 12.0, 60.0)
+    p.label(left, 9.0, room + 10.0, fit(mut v, s.title(t), strong(17.0), room, false), strong(17.0), ink(TEXT))
+    p
+}
+
+priv fn State.draw_foot(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
+    let p = Sheet { at }
+    p.tile(0.0, 0.0, at.w, at.h, ink(PANEL))
+    let keys = "] next   [ previous   r reviewed   k keep   c copy   esc close"
+    let kw = v.measure_text(keys, plain(11.5))
+    p.label(at.w - PAD - kw, 6.0, kw + 10.0, keys, plain(11.5), ink(MUTED))
+    let x = PAD
+    if s.kept.is_empty() { return p }
+    p.label(x, 6.0, 60.0, "Kept", plain(11.5), ink(MUTED))
+    x += 40.0
+    for i in 0..s.kept.len() {
+        let name = fit(mut v, s.title(s.kept[i]), plain(12.0), 190.0, false)
+        let w = v.measure_text(name, plain(12.0))
+        if x + w + 40.0 > at.w - PAD - kw { break }
+        let act = Act.Go { to: s.kept[i] }
+        p.label(x, 5.0, w + 6.0, name, plain(12.0), ink(if s.hover == act || s.current() == .Some(s.kept[i]) { TEXT } else { ACCENT }))
+        p.click(x - 4.0, 0.0, w + 8.0, at.h, act)
+        let drop = Act.Drop { i }
+        p.label(x + w + 8.0, 5.0, 14.0, "x", plain(11.5), ink(if s.hover == drop { TEXT } else { MUTED }))
+        p.click(x + w + 4.0, 0.0, 16.0, at.h, drop)
+        x += w + 34.0
+    }
+    p
+}
+
+priv fn char(c: u32) -> ui.KeyIn { ui.KeyIn.Char { ch: c } }
+
+priv fn bind(mut v: ui.View<Msg>, page: f32, max: f32, side: f32) {
+    let none = ui.Mods {}
+    v.key(char(91u32), none, .Step { forward: false })
+    v.key(char(93u32), none, .Step { forward: true })
+    v.key(char(91u32), ui.Mods { cmd: true }, .Do { act: .Back })
+    v.key(char(93u32), ui.Mods { cmd: true }, .Do { act: .Forward })
+    v.key(char(114u32), none, .Do { act: .Review })
+    v.key(char(107u32), none, .Do { act: .Keep })
+    v.key(char(99u32), none, .Do { act: .Copy })
+    v.key(char(49u32), none, .Do { act: .Mode { to: .Files } })
+    v.key(char(50u32), none, .Do { act: .Mode { to: .Types } })
+    v.key(char(51u32), none, .Do { act: .Mode { to: .Tests } })
+    v.key(ui.KeyIn.Escape, none, .Clear)
+    let moves: Vec<(ui.KeyIn, f32)> = [(ui.KeyIn.Down, 54.0), (ui.KeyIn.Up, -54.0), (ui.KeyIn.PageDown, page), (ui.KeyIn.PageUp, 0.0 - page), (ui.KeyIn.Space, page), (ui.KeyIn.Home, -10000000.0), (ui.KeyIn.End, 10000000.0)]
+    for (key, dy) in moves {
+        v.key(key, none, .Detail { dy, dx: 0.0, max, side })
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let vp = v.vp()
+    let w = std.num.max<f32>(vp.w, 400.0)
+    let h = std.num.max<f32>(vp.h, 300.0)
+    let looks_h: f32 = if s.doc.looks.is_empty() { 0.0 } else { 94.0 }
+    let m = s.map(std.num.clamp(h * 0.27, 150.0, 300.0))
+    let map_top = TOP + looks_h + 14.0
+    let map_h = std.num.min<f32>(m.h, std.num.max<f32>(h * 0.36, 120.0))
+    let map_at = if s.follow { m.reveal(s.map_y, map_h) } else { std.num.clamp(s.map_y, 0.0, std.num.max<f32>(m.h - map_h, 0.0)) }
+    let bar_top = map_top + map_h + LEGEND + 6.0
+    let body_top = bar_top + BAR
+    let body_h = std.num.max<f32>(h - FOOT - body_top, 0.0)
+
+    let sheets: Vec<Sheet> = []
+    sheets.push(s.draw_top(mut v, ui.Rect.new(0.0, 0.0, w, TOP)))
+    sheets.push(s.draw_looks(mut v, ui.Rect.new(0.0, TOP, w, looks_h)))
+    sheets.push(s.draw_map(mut v, m, ui.Rect.new(0.0, map_top, w, map_h), map_at))
+    sheets.push(s.draw_legend(mut v, m, ui.Rect.new(0.0, map_top + map_h, w, LEGEND)))
+    sheets.push(s.draw_bar(mut v, ui.Rect.new(0.0, bar_top, w, BAR)))
+    let scroll = s.scroll()
+    let across = s.side
+    let body = s.draw_detail(mut v, ui.Rect.new(0.0, body_top, w, body_h), scroll, across)
+    let max = std.num.max<f32>(body.full - body_h, 0.0)
+    if scroll > max {
+        // The code got shorter: new data, a wider window or a closed fold.
+        scroll = max
+        body = s.draw_detail(mut v, ui.Rect.new(0.0, body_top, w, body_h), scroll, across)
+    }
+    let side = std.num.max<f32>(body.widest.to_f32() * 7.3 - w * 0.5 + 120.0, 0.0)
+    if across > side {
+        // The lines now in view are shorter than the ones scrolled across.
+        body = s.draw_detail(mut v, ui.Rect.new(0.0, body_top, w, body_h), scroll, side)
+    }
+    if max > 0.0 {
+        let size = std.num.max<f32>(body_h * body_h / body.full, 24.0)
+        body.tiles.push(Tile { at: ui.Rect.new(w - 7.0, (body_h - size) * scroll / max, 4.0, size), fill: ink(RULE), radius: 2.0, edge_color: ink(RULE) })
+    }
+    sheets.push(move body)
+    sheets.push(s.draw_foot(mut v, ui.Rect.new(0.0, h - FOOT, w, FOOT)))
+
+    bind(mut v, std.num.max<f32>(body_h - 40.0, 40.0), max, side)
+    let root = v.style(ui.Style { bg: .Some(ink(BG)), clip_children: true })
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        v.col("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let y: f32 = 0.0
+            for i in 0..sheets.len() {
+                if sheets[i].at.y > y { v.col("gap$i", ui.Box { w: .Fill, h: .Fixed(sheets[i].at.y - y) }) { _v => } }
+                sheets[i].paint(mut v, "sheet$i")
+                y = sheets[i].at.y + sheets[i].at.h
+            }
+        }
+        let hover = s.hover
+        let m_h = m.h
+        v.on_input { move e =>
+            let act: Act = .None
+            for p in sheets { if act == .None { act = p.pick(e.x, e.y) } }
+            match e.kind {
+                .Down { button, .. } => if button == .Left && act != .None { .Send(Msg.Do { act }) } else { .Pass }
+                .Move => if act != hover { .Send(Msg.Hover { act }) } else { .Pass }
+                .Leave => if hover != .None { .Send(Msg.Hover { act: .None }) } else { .Pass }
+                .Wheel { dx, dy, .. } => {
+                    if e.y >= map_top && e.y < bar_top && m_h > map_h {
+                        .Send(Msg.Map { dy, from: map_at, max: m_h - map_h })
+                    } else {
+                        .Send(Msg.Detail { dy, dx, max, side })
+                    }
+                }
+                _ => .Pass
+            }
+        }
+    }
+}

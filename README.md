@@ -2,37 +2,68 @@
 
 See where code went in a change.
 
-![The example change in Artery](example/screenshot.png)
+![The example change in Artery](example/window.png)
 
-Artery turns a pull request or a local change into one web page. Files sit on each side and ribbons show which lines
-went where. A wider ribbon means more changed lines. Click a ribbon to read its code.
+Artery opens a pull request or a local change in a Mac window. Files sit on each side and ribbons show which lines went
+where. A wider ribbon means more changed lines. Click a ribbon to read its code.
 
-Git supplies the code. An agent supplies the judgement: what moved, what it means and what to read first.
+Git supplies the code. An agent supplies the judgement: what moved, what it means and what to read first. The agent can
+change the window while you read, and see what you have open.
+
+## Set up
+
+You need an Apple silicon Mac with macOS 15 or later, Python 3.9 or later, Git and [Blood](https://blood-lang.org)
+0.0.26. `start` also needs the `gh` command, signed in.
+
+```sh
+make    # builds app/artery-window
+```
 
 ## Use it
 
-You need Python 3.9 or later and Git. `start` also needs the `gh` command, signed in.
-
 ```sh
 # Try the example
-python3 artery.py build example/change.json /tmp/example.html
+python3 artery.py show example/change.json
 
 # Start on a pull request, using a local clone
 python3 artery.py start https://github.com/owner/repo/pull/1 change.json --repo ~/code/repo
-python3 artery.py build change.json page.html
+python3 artery.py show change.json
+
+# Show it again after editing change.json, and open one thing
+python3 artery.py show change.json --open look:1
+
+# See what the reader has open and what they have reviewed
+python3 artery.py looking
 ```
 
-Open the page in a browser. It is one file and needs no server or network.
+Each change has one window. Showing it again updates that window and leaves the reader where they were, unless `--open`
+says otherwise.
 
-The page contains your source code. Treat it, and the change file, as you would treat the repository.
+`python3 artery.py build change.json page.html` makes the same view as one web page. Use it where a window cannot go,
+such as an agent's side panel.
 
-## On the page
+## In the window
 
 - **Look here first** is the one thing to read if you read nothing else.
 - **Files, Types, Tests** switch the map.
 - **Keep** pins up to five things while you look around.
-- **Mark reviewed** is remembered in your browser. It clears when that code changes.
-- **Ask about this** writes out the files, lines and commit for you to copy into a chat. It does not send anything.
+- **Mark reviewed** is remembered. It clears when that code changes.
+- **Copy for chat** copies the files, lines and commit. It does not send anything.
+
+| Key | What it does |
+|---|---|
+| `]` `[` | Next and previous, in reading order |
+| Cmd+`[` Cmd+`]` | Back and forward through what you opened |
+| `1` `2` `3` | Files, Types, Tests |
+| `r` `k` `c` | Mark reviewed, keep, copy |
+| Esc | Close the code |
+| Arrows, Page Up, Page Down, Space, Home, End | Scroll the code |
+
+## Your code stays on your machine
+
+Artery sends nothing. The change being shown is saved under `~/.local/state/artery`, and that includes its source code.
+Treat that folder, change files and web pages as you would treat the repository. Delete a change's folder when you no
+longer need it.
 
 ## For agents
 
@@ -40,8 +71,12 @@ The page contains your source code. Treat it, and the change file, as you would 
 2. Read the diff. Run `build`. It lists the changed lines you have not explained yet, biggest first.
 3. Add `moves` for code that went somewhere else, then `look`, then `types` if types were split or joined.
 4. Build again. Repeat until the list holds only true edits.
+5. Run `show`. It opens a window on the reader's screen, so ask first unless they told you to.
 
-`build` stops with a message if a line range is wrong, a field is unknown or a changed line would be hidden.
+`build` and `show` stop with a message if a line range is wrong, a field is unknown or a changed line would be hidden.
+
+`--open` takes `look:0` for the first look item, a move id such as `refund`, a pair of files such as
+`f:orders/order.go>billing/bill.go`, or a pair of types such as `t:Order>Bill`. A wrong name lists close ones.
 
 `example/change.json` shows every part in use.
 
@@ -79,5 +114,5 @@ Text can use `` `code` ``, `**bold**` and line breaks. Anything else is shown as
 ## Test
 
 ```sh
-python3 -m unittest
+make test
 ```
