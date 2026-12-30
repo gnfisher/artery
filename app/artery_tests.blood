@@ -131,7 +131,7 @@ test "clicking a ribbon opens it and the wheel scrolls its code" {
     assert s.scroll() == 90.0
 }
 
-test "code with no other side opens from the space beside its bar, and the middle of the map does not open it" {
+test "new and deleted code at the same height each open from their own half of the map" {
     let d = sample()
     d.items[0].kind = NEW
     d.items[0].old = 0
@@ -144,7 +144,7 @@ test "code with no other side opens from the space beside its bar, and the middl
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     let y = TOP + 94.0 + 14.0 + 10.0
-    for (x, want) in [(600.0f32, ""), (930.0f32, "f:>b.go"), (270.0f32, "f:a.go>")] {
+    for (x, want) in [(650.0f32, "f:>b.go"), (550.0f32, "f:a.go>"), (930.0f32, "f:>b.go"), (270.0f32, "f:a.go>")] {
         w.input_with(mut s, ui.Input.Down { x, y }, draw, press)
         w.input_with(mut s, ui.Input.Up { x, y }, draw, press)
         assert here(s) == want

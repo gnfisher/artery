@@ -30,7 +30,7 @@ between the two places instead. Big moves stop looking like big changes, and the
 | <img src="docs/ribbons/new.svg" alt=""> | **New** | Was not there before |
 | <img src="docs/ribbons/deleted.svg" alt=""> | **Deleted** | Is not there now |
 
-New and deleted code has no ribbon, because there is nothing on the other side. It colors its part of the file's bar.
+New and deleted code colors its part of the file's bar, and its ribbon fades out because there is nothing on the other side.
 
 ## Get it
 

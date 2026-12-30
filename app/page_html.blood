@@ -26,7 +26,7 @@ svg{display:block;width:100%}svg text{fill:var(--fg);font:500 12px system-ui}svg
 .rib{cursor:pointer;transition:opacity .1s;fill-opacity:.42;stroke-width:1}.rib.moved{fill-opacity:.28}
 .moved{fill:var(--moved);stroke:var(--moved)}.light{fill:var(--light);stroke:var(--light)}.rework{fill:var(--rework);stroke:var(--rework)}.edit{fill:var(--edit);stroke:var(--edit)}.new{fill:var(--new);stroke:var(--new)}.gone{fill:var(--del);stroke:var(--del)}.names,.stays{fill:var(--moved);stroke:var(--moved)}
 g.p{cursor:pointer}#s:has(g.p:hover) .rib,#s.has .rib{opacity:.3}#s g.p:hover .rib,#s .rib.lit{opacity:1}#s .rib.lit{stroke-width:2}
-#s .rib.done{fill-opacity:.06}.rib.mark{fill-opacity:1;stroke:none}#s .rib.mark.done{fill-opacity:.3}.bar{fill:var(--mut)}
+#s .rib.done{fill-opacity:.06}.rib.mark{fill-opacity:1;stroke:none}.rib.band{stroke:none;pointer-events:none}.band.new{fill:url(#fade-new)}.band.gone{fill:url(#fade-gone)}#s .rib.band.lit{fill-opacity:.7}linearGradient.new stop{stop-color:var(--new)}linearGradient.gone stop{stop-color:var(--del)}#s .rib.mark.done{fill-opacity:.3}.bar{fill:var(--mut)}
 .dh{display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap}.dh h2{font-size:14px;line-height:20px;font-weight:600;margin:0;flex:1;min-width:180px}
 .note{max-width:66ch;line-height:21px;margin:0 0 16px}.note strong{font-weight:600}
 .row{display:grid;grid-template-columns:minmax(0,1fr) 48px minmax(0,1fr);margin-bottom:24px}
@@ -114,6 +114,7 @@ function flows(){
  if(mode==='types')return tflow.map(f=>({id:f.id,a:f.a,b:f.b,parts:Object.entries(f.parts).map(([k,q])=>({k,l:f.a?q.n.length:0,r:f.b?q.n.length:0,n:q.n.join(', '),ids:q.ids}))}));
  return shown[mode].map(g=>({id:g.id,a:g.a,b:g.b,parts:g.items.filter(i=>I[i].kind!=='names').map(i=>({k:I[i].kind,l:I[i].l,r:I[i].r,n:I[i].label,ids:[i]}))}));
 }
+const FADES=['new','gone'].map(k=>`<linearGradient id="fade-${k}" class="${k}" ${k==='new'?'x1="0" x2="1"':'x1="1" x2="0"'}><stop offset="0" stop-opacity="0"/><stop offset="0.25" stop-opacity="0.16"/><stop offset="0.5" stop-opacity="0.5"/><stop offset="0.75" stop-opacity="0.84"/><stop offset="1" stop-opacity="1"/></linearGradient>`).join('');
 function draw(){
  const s=$('s'),W=s.clientWidth||900,narrow=W<620,nw=narrow?Math.min(130,W*.27):Math.min(250,W*.24),x1=nw,x2=W-nw,F=flows(),L=new Map(),R=new Map();
  const add=(M,k,v)=>{const o=M.get(k)||{k,v:0,q:[]};M.set(k,o);o.v+=v;return o};
@@ -131,12 +132,12 @@ function draw(){
  s.classList.toggle('has',!!c&&Q.some(lit));
  const most=Math.floor((x2-x1)*.4/6.6),tip=q=>`${E(q.n)} - ${KN[q.k]}${mode==='types'?'':`, ${q.l} removed, ${q.r} added`}`;
  let h='',nodes='';
- F.forEach(p=>{h+=`<g class="p" data-go="${E(p.id)}" tabindex="0" role="button" aria-label="${E(V[p.id].t)}">`;const tags=[];
+ F.sort((x,y)=>!!(x.a&&x.b)-!!(y.a&&y.b)).forEach(p=>{h+=`<g class="p" data-go="${E(p.id)}" tabindex="0" role="button" aria-label="${E(V[p.id].t)}">`;const tags=[];
   p.parts.forEach(q=>{let d;const m=(x1+x2)/2,a=x1+6,b=x2-6;
    if(q.A&&q.B)d=`M${a},${q.yA}C${m},${q.yA} ${m},${q.yB} ${b},${q.yB}V${q.yB+q.hB}C${m},${q.yB+q.hB} ${m},${q.yA+q.hA} ${a},${q.yA+q.hA}Z`;
    else if(q.A||q.B){
-    const old=!q.B,y=old?q.yA:q.yB,t=old?q.hA:q.hB,w=lit(q)?8:4,x=old?x1:x2-w,named=t>=14&&!narrow,n=q.n.length>most?q.n.slice(0,most-3)+'...':q.n,reach=named?n.length*6.6+20:24;
-    h+=`<g><title>${tip(q)}</title><rect x="${old?x1:x2-reach}" y="${y}" width="${reach}" height="${t}" fill="transparent"/><rect x="${x}" y="${y-1}" width="${w}" height="${t+1}" fill="var(--bg)"/><rect class="rib mark ${q.k} ${lit(q)?'lit':''} ${done.has(p.id)?'done':''}" x="${x}" y="${y}" width="${w}" height="${t}"/></g>`;
+    const old=!q.B,y=old?q.yA:q.yB,t=old?q.hA:q.hB,x=old?x1:x2-4,c=`${q.k} ${lit(q)?'lit':''} ${done.has(p.id)?'done':''}`,named=t>=14&&!narrow,n=q.n.length>most?q.n.slice(0,most-3)+'...':q.n;
+    h+=`<g><title>${tip(q)}</title><rect x="${old?x1:m}" y="${y}" width="${m-x1}" height="${t}" fill="transparent"/><rect x="${x}" y="${y-1}" width="4" height="${t+1}" fill="var(--bg)"/><rect class="rib mark ${c}" x="${x}" y="${y}" width="4" height="${t}"/><rect class="rib band ${c}" x="${a}" y="${y}" width="${b-a}" height="${t}"/></g>`;
     if(named)tags.push([y+t/2+4,n,old]);return}else return;
    h+=`<path class="rib ${q.k} ${lit(q)?'lit':''} ${done.has(p.id)?'done':''}" d="${d}"><title>${tip(q)}</title></path>`;
    if(q.hB>=14&&!narrow)tags.push([q.yB+q.hB/2+4,q.n.length>room?q.n.slice(0,room-3)+'...':q.n])});
@@ -146,7 +147,7 @@ function draw(){
  const node=(o,x,tx,anchor,side)=>{const type=mode==='types'&&T[side][o.k],name=type?type.name:base(o.k),n=many(o.v,type?'member':'line'),d=type?type.kind:dir(o.k);
   nodes+=`<rect class="bar" x="${x}" y="${o.y}" width="4" height="${o.h}"/><g><title>${E(type?type.name:o.k)}</title><text x="${tx}" y="${o.y+12}" text-anchor="${anchor}">${E(fit(name))}</text><text class="mut" x="${tx}" y="${o.y+27}" text-anchor="${anchor}">${E(under(n,d,type,names.some((x,i)=>x===base(o.k)&&[...left,...right][i].k!==o.k)))}</text></g>`};
  left.forEach(o=>node(o,x1,x1-8,'end','old'));right.forEach(o=>node(o,x2-4,x2+8,'start','new'));
- s.innerHTML=nodes+h;
+ s.innerHTML=FADES+nodes+h;
  $('key').innerHTML=DRAWN.filter(k=>Q.some(q=>q.k===k)).map(k=>`<span class="kk"><span class="dot" style="background:var(--${k==='gone'?'del':k})"></span>${KN[k]}</span>`).join('')+`<span class="kk">Width is the number of ${mode==='types'?'members':'changed lines'}</span>`;
  const b=(id,t)=>V[id]&&V[id].mode===mode?`<button class="sm b ${c===id?'on':''}" data-go="${id}">${t}${isDone(id)?', reviewed':''}</button>`:'',S=X=>X.reduce((n,g)=>n+g.l+g.r,0);
  const also=mode==='types'?'':b('more:'+mode,`${many(rest[mode].length,'smaller edit')}, ${many(S(rest[mode]),'line')}`)+b('names:'+mode,`${many(quiet[mode].length,'file')} with only names, imports or comments, ${many(S(quiet[mode]),'line')}`)+b('empty',`${many(D.empty.length,'file')} with no text to compare`);

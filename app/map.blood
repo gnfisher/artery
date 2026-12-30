@@ -1,5 +1,5 @@
 /// The map: files or types on each side, joined by ribbons as wide as the code that went between them.
-/// Code that came from nowhere or went nowhere is a colored part of its file's bar.
+/// Code that came from nowhere or went nowhere is a colored part of its file's bar, with a band that fades out.
 namespace artery
 
 const SLOT: f32 = 32.0
@@ -199,26 +199,28 @@ priv fn State.node_text(s: State, n: Node, old: bool) -> (str, str, str) {
     (base(n.key), many(n.size, "line"), if dir.is_empty() { "top folder" } else { dir })
 }
 
-/// Code with nothing on the other side has no ribbon. It colors its own part of the file's bar, whose
-/// outer edge is at `x`.
-priv fn Sheet.mark(mut p: Sheet, mut v: ui.View<Msg>, s: State, r: Rib, x: f32, y: f32, room: f32, dim: bool) {
+/// Code with nothing on the other side colors its own part of the file's bar, at `x1` or `x2`. A band
+/// runs from there across the map and fades out before the side it is missing from.
+priv fn Sheet.mark(mut p: Sheet, mut v: ui.View<Msg>, s: State, r: Rib, x1: f32, x2: f32, y: f32, alpha: f32, dim: bool) {
     let old = r.b is .None
     let h = if old { r.ah } else { r.bh }
-    let act = Act.Go { to: r.target }
+    let color = hue(r.part.kind)
     let a: f32 = if dim { 0.4 } else if s.reviewed(r.target) && !r.lit { 0.3 } else { 1.0 }
-    let w: f32 = if r.lit || s.hover == act { 8.0 } else { 4.0 }
-    p.tile(if old { x } else { x - 4.0 }, y - 1.0, 4.0, 1.0, ink(BG))
-    p.tile(if old { x } else { x - w }, y, w, h, ui.Color.over_srgb(ink(BG), hue(r.part.kind), a))
-    let reach: f32 = 24.0
+    let x = if old { x1 } else { x2 - 4.0 }
+    p.tile(x, y - 1.0, 4.0, 1.0, ink(BG))
+    p.tile(x, y, 4.0, h, ui.Color.over_srgb(ink(BG), color, a))
+    let band = Ribbon { x0: x1 + 6.0, x1: x2 - 6.0, a0: y, a1: y + h, b0: y, b1: y + h, color: color.with_alpha(alpha), fade: if old { .Right } else { .Left } }
+    p.ribbons.push(band)
+    // Only the half that can be seen, so new and deleted code at the same height do not compete.
+    let mid = (x1 + x2) * 0.5
+    band.x0 = if old { x1 } else { mid }
+    band.x1 = if old { mid } else { x2 }
+    p.hits.push(Hit { act: Act.Go { to: r.target }, shape: band, slack: 4.0 })
     if h >= 14.0 {
-        let font = plain(11.5)
-        let name = fit(mut v, r.part.name, font, room, false)
-        let wide = v.measure_text(name, font) + 4.0
-        p.label(if old { x + 16.0 } else { x - 16.0 - wide }, y + h * 0.5 - 8.0, wide, name, if old { font } else { ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right) }, ink(if dim { MUTED } else { TEXT }))
-        reach = wide + 20.0
+        let room = (x2 - x1) * 0.4
+        let name = fit(mut v, r.part.name, plain(11.5), room, false)
+        p.label(if old { x1 + 16.0 } else { x2 - 16.0 - room }, y + h * 0.5 - 8.0, room, name, if old { plain(11.5) } else { ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right) }, ink(if r.lit { BG } else if dim { MUTED } else { TEXT }))
     }
-    let left = if old { x } else { x - reach }
-    p.hits.push(Hit { act, shape: Ribbon { x0: left, x1: left + reach, a0: y, a1: y + h, b0: y, b1: y + h, color: ink(BG) }, slack: 4.0 })
 }
 
 pub fn State.draw_map(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect, scroll: f32) -> Sheet {
@@ -250,17 +252,17 @@ pub fn State.draw_map(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect, scroll
             }
         }
     }
+    for r in m.ribs {
+        if r.a is .Some(_) && r.b is .Some(_) { continue }
+        p.mark(mut v, s, r, x1, x2, (if r.b is .None { r.ay } else { r.by }) - scroll, strength(s, m, r), m.any_lit && !r.lit)
+    }
     for front in [false, true] {
         for r in m.ribs {
-            if r.lit != front { continue }
+            if r.lit != front || r.a is .None || r.b is .None { continue }
             let ay = r.ay - scroll
             let by = r.by - scroll
             let act = Act.Go { to: r.target }
             let dim = m.any_lit && !r.lit
-            if r.a is .None || r.b is .None {
-                p.mark(mut v, s, r, if r.b is .None { x1 } else { x2 }, if r.b is .None { ay } else { by }, (x2 - x1) * 0.4, dim)
-                continue
-            }
             let color = hue(r.part.kind).with_alpha(strength(s, m, r))
             let shape = Ribbon { x0: x1 + 6.0, x1: x2 - 6.0, a0: ay, a1: ay + r.ah, b0: by, b1: by + r.bh, color }
             p.ribbons.push(shape)

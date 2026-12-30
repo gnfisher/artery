@@ -25,9 +25,13 @@ pub struct Tile { at: ui.Rect, fill: ui.Color, radius: f32 = 0.0, edge: f32 = 0.
 
 pub struct Label { at: ui.Rect, text: str, color: ui.Color, font: ui.Font }
 
+/// The end where a ribbon fades to nothing.
+@derive(Copy, Eq)
+pub enum Fade { None, Left, Right }
+
 /// A ribbon from height `a0..a1` at `x0` to height `b0..b1` at `x1`. With `a0 == a1` it is a point.
 @derive(Copy)
-pub struct Ribbon { x0: f32, x1: f32, a0: f32, a1: f32, b0: f32, b1: f32, color: ui.Color, curved: bool = true }
+pub struct Ribbon { x0: f32, x1: f32, a0: f32, a1: f32, b0: f32, b1: f32, color: ui.Color, curved: bool = true, fade: Fade = .None }
 
 @derive(Copy)
 pub struct Hit { act: Act, shape: Ribbon, slack: f32 = 0.0 }
@@ -51,6 +55,16 @@ pub fn Ribbon.span(r: Ribbon, x: f32) -> (f32, f32) {
     let t = std.num.clamp((x - r.x0) / std.num.max<f32>(r.x1 - r.x0, 0.01), 0.0, 1.0)
     let k = if r.curved { ease(t) } else { t }
     (r.a0 + (r.b0 - r.a0) * k, r.a1 + (r.b1 - r.a1) * k)
+}
+
+/// Its color at `x`.
+priv fn Ribbon.ink(r: Ribbon, x: f32) -> ui.Color {
+    let t = ease(std.num.clamp((x - r.x0) / std.num.max<f32>(r.x1 - r.x0, 0.01), 0.0, 1.0))
+    match r.fade {
+        .None => r.color
+        .Left => r.color.scale_alpha(t)
+        .Right => r.color.scale_alpha(1.0 - t)
+    }
 }
 
 pub fn Sheet.sees(p: Sheet, y: f32, h: f32) -> bool { y < p.at.h && y + h > 0.0 }
@@ -185,8 +199,10 @@ pub fn Sheet.paint(p: Sheet, mut v: ui.View<Msg>, name: str) {
             for i in 0..n {
                 let x1 = r.x0 + (r.x1 - r.x0) * (i + 1).to_f32() / n.to_f32()
                 let (b0, b1) = r.span(x1)
-                v.tri(ui.engine.tri_solid(x, a0, x1, b0, x1, b1, r.color, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA))
-                v.tri(ui.engine.tri_solid(x, a0, x1, b1, x, a1, r.color, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA))
+                let from = r.ink(x)
+                let to = r.ink(x1)
+                v.tri(ui.engine.tri_inst(x, a0, x1, b0, x1, b1, from, to, to, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA))
+                v.tri(ui.engine.tri_inst(x, a0, x1, b1, x, a1, from, to, from, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA))
                 x = x1
                 a0 = b0
                 a1 = b1
