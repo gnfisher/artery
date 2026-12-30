@@ -30,7 +30,8 @@ Keep change files outside the repository; they are your notes.
    joined. `example/change.json` shows every part.
 4. **Check it.** `build change.json <page>.html` lists what is in the view, biggest first. `edit:`, `new:` and
    `gone:` entries are lines no move covers, with their line numbers. A long one may be code that moved: add a move and
-   build again. Leave true edits, new code and stray imports as they are.
+   build again. Leave true edits, new code and stray imports as they are. `names` counts lines where only names, imports
+   or comments changed.
 5. **Show it.** `show change.json --open look:0` opens a window on the user's screen. If they did not ask to see it, ask
    first.
 
@@ -47,12 +48,13 @@ Keep change files outside the repository; they are your notes.
 
 ## What to say
 
-- **`look` is for changes in behaviour.** A large move is usually the least interesting part. Leave `look` empty if nothing
-  needs attention.
+- **`look` is for changes in behaviour.** A large move is usually the least interesting part. If behaviour did not change,
+  say so, and use one item for the place most worth checking. Leave `look` empty if there is none.
 - **Put the most serious thing first.** Say what happened before and what happens now.
 - **Check that a new risk is new.** Read the old code before blaming the change.
 - **Do not call code copied or unchanged** without checking the lines.
 - **Write plainly.** Short sentences, no jargon, main point first.
+- **Assume the reader does not know this code.** Say what a thing does before you use its name.
 
 When the window is open, reply with the main finding in a sentence or two. The window holds the rest.
 

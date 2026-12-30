@@ -289,5 +289,5 @@ pub fn start(what: str, change: str, repo: str) needs { std.sys.Fs, std.sys.Env,
     w.end_object()
     let text = std.json.format_pretty_with(w.finish(), .{ indent: 2 }) catch { e => fail Stop { why: "could not write $change: $e" } }
     std.sys.Fs.write_atomic(out, std.bytes.of_str("${text.trim()}\n").view_of()) catch { e => fail Stop { why: "could not write $change: $e" } }
-    say("Wrote $change. Add moves and look, then show it.")?
+    say("Wrote $change. Add moves and look, check it with build, then show it.")?
 }

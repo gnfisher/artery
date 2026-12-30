@@ -30,58 +30,60 @@ between the two places instead. Big moves stop looking like big changes, and the
 | <img src="docs/ribbons/new.svg" alt=""> | **New** | Was not there before |
 | <img src="docs/ribbons/deleted.svg" alt=""> | **Deleted** | Is not there now |
 
-## Try it
+## Get it
 
-You need an Apple silicon Mac with macOS 15 or later, Git and [Blood](https://blood-lang.org) 0.0.26.
+You need an Apple silicon Mac with macOS 15 or later, and Git. For pull requests you also need the
+[`gh` command](https://cli.github.com), signed in.
 
-```sh
-make
-alias artery="$PWD/Artery.app/Contents/MacOS/artery"
-artery show example/change.json
-```
-
-Start Artery from the terminal or let your agent do it. Opening it from Finder does nothing useful, because it needs a
-change to show.
-
-## Give it to your agent
+Artery comes as a skill for your coding agent, with the app inside. Unzip it into the folder your agent reads skills
+from. This uses `~/.agents/skills`:
 
 ```sh
-make skill
+curl -fLO https://github.com/gnfisher/artery/releases/latest/download/artery.zip
+mkdir -p ~/.agents/skills
+unzip artery.zip -d ~/.agents/skills
 ```
 
-This writes `dist/artery`, a complete agent skill with the app inside. Copy it into the folder your agent reads skills
-from, such as `.github/skills/` in a repository. Then ask:
+Use the terminal, not a browser. The app is not signed by an Apple developer account, so macOS blocks it if a browser
+downloaded it.
+
+To update, delete the `artery` folder and do the same again.
+
+## Ask your agent
 
 > Show me this pull request in Artery.
 
-The people using it need the same kind of Mac, but not Blood. Copy the folder with Git or `cp`. The app is not signed by
-an Apple developer account, so macOS blocks it if it arrives as a browser download.
+Your agent reads the change, works out what moved and what to read first, and opens the window. Then ask it about
+whatever you have open: "why did this move?" or "is this safe?"
 
-[skill/SKILL.md](skill/SKILL.md) is what the agent reads.
+Opening Artery from Finder does nothing useful, because it needs a change to show.
 
-## Use it on your own change
-
-`start` writes a change file from Git. You or your agent then say in it what moved and what to read first.
+## See the example
 
 ```sh
-# A pull request, using a local clone. This needs the gh command, signed in.
-artery start https://github.com/owner/repo/pull/1 change.json --repo ~/code/repo
-
-# Everything since main, committed or not
-artery start main change.json --repo ~/code/repo
-
-# A run of commits
-artery start v1.2..v1.3 change.json --repo ~/code/repo
+cd ~/.agents/skills/artery
+Artery.app/Contents/MacOS/artery show example/change.json
 ```
 
-| Then | Run |
+## How it works
+
+Your agent writes a **change file**: its notes on one change. The notes say what to read first, what moved and where to.
+Artery takes the code and the line counts from Git, so the notes cannot get those wrong.
+
+The agent runs these commands for you. You can also run them yourself.
+
+| To | Run |
 |---|---|
+| Begin a change file for a pull request | `artery start <link> change.json --repo <local clone>` |
+| Begin one for everything since main, committed or not | `artery start main change.json --repo <local clone>` |
+| Begin one for a run of commits | `artery start v1.2..v1.3 change.json --repo <local clone>` |
 | Open the window, or update it | `artery show change.json` |
 | Open it at one thing | `artery show change.json --open look:1` |
 | See what the reader has open and has reviewed | `artery looking` |
 | Make a web page, for places a window cannot go | `artery build change.json page.html` |
 
-[skill/change-file.md](skill/change-file.md) describes the change file.
+[skill/SKILL.md](skill/SKILL.md) is what the agent reads. [skill/change-file.md](skill/change-file.md) describes the
+change file.
 
 <details>
 <summary><b>Keys and controls</b></summary>
@@ -113,7 +115,14 @@ need it.
 
 ## Work on Artery
 
-The whole app is written in [Blood](https://blood-lang.org). `make` builds it and `make test` runs the tests.
+The whole app is written in [Blood](https://blood-lang.org). You need version 0.0.26.
+
+| Run | To |
+|---|---|
+| `make` | Build `Artery.app` |
+| `make test` | Run the tests |
+| `make skill` | Put the skill and the app in `dist/artery` |
+| `make release` | Test, zip and publish the version in `app/bundle/Info.plist` |
 
 ## License
 
