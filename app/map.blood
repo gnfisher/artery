@@ -10,6 +10,8 @@ pub struct Node { key: str, size: u64, ribs: Vec<u64>, joined: bool = false, ran
 
 pub struct Rib {
     target: Target
+    /// What a click on it does.
+    act: Act
     part: Part
     /// Indexes into the two columns.
     a: Option<u64>
@@ -92,15 +94,18 @@ pub fn State.map(s: State, room: f32) -> Map {
     let new: Vec<Node> = []
     let ribs: Vec<Rib> = []
     let here = s.current()
-    let lit_items = if here is .Some(t) { s.lit(t) } else { [] }
+    let lit_items = s.lit_now()
     let any_lit = false
     for f in s.map_flows(s.mode) {
         for p in f.parts {
+            // Lines that were only added to a file, or only deleted from it, went nowhere and came from nowhere.
+            let from = !f.old.is_empty() && (p.old > 0 || (!f.new.is_empty() && p.kind != NEW))
+            let to = !f.new.is_empty() && (p.new > 0 || (!f.old.is_empty() && p.kind != GONE))
             let a: Option<u64> = .None
             let b: Option<u64> = .None
-            if !f.old.is_empty() && (p.old > 0 || !f.new.is_empty()) { a = .Some(node_at(mut old, f.old, p.old)) }
-            if !f.new.is_empty() && (p.new > 0 || !f.old.is_empty()) { b = .Some(node_at(mut new, f.new, p.new)) }
-            let lit = if here is .Some(t) { t == f.target } else { false }
+            if from { a = .Some(node_at(mut old, f.old, p.old)) }
+            if to { b = .Some(node_at(mut new, f.new, p.new)) }
+            let lit = f.target is .Flow { .. } && here == .Some(f.target)
             for i in p.items { if lit_items.contains(i) { lit = true } }
             if lit { any_lit = true }
             let k = ribs.len()
@@ -109,7 +114,9 @@ pub fn State.map(s: State, room: f32) -> Map {
                 if b is .Some(_) { old[i].joined = true }
             }
             if b is .Some(i) { new[i].ribs.push(k) }
-            ribs.push(Rib { target: f.target, part: Part { kind: p.kind, old: p.old, new: p.new, name: p.name.clone(), items: p.items.clone() }, a, b, lit })
+            let act = Act.Go { to: f.target }
+            if f.target is .Group { i } { if f.parts.len() > 1 { act = .Pick { group: i, item: p.items[0] } } }
+            ribs.push(Rib { target: f.target, act, part: Part { kind: p.kind, old: p.old, new: p.new, name: p.name.clone(), items: p.items.clone() }, a, b, lit })
         }
     }
     let keys: Vec<u64> = []
@@ -156,6 +163,8 @@ pub fn State.map(s: State, room: f32) -> Map {
 pub fn Map.reveal(m: Map, y: f32, h: f32) -> f32 {
     let top: f32 = 100000.0
     let end: f32 = 0.0
+    let first: f32 = 100000.0
+    let seen = false
     for r in m.ribs {
         if !r.lit { continue }
         if r.a is .Some(_) {
@@ -169,7 +178,19 @@ pub fn Map.reveal(m: Map, y: f32, h: f32) -> f32 {
     }
     let max = std.num.max<f32>(m.h - h, 0.0)
     let to = y
-    if end > 0.0 {
+    if end - top + 40.0 > h {
+        // Both ends do not fit, so one that can be seen is enough.
+        for r in m.ribs {
+            if !r.lit { continue }
+            for (at, size) in [(r.ay, if r.a is .Some(_) { r.ah } else { 0.0 }), (r.by, if r.b is .Some(_) { r.bh } else { 0.0 })] {
+                if size <= 0.0 { continue }
+                first = std.num.min<f32>(first, at)
+                let part = std.num.min<f32>(at + size, y + h) - std.num.max<f32>(at, y)
+                if part >= std.num.min<f32>(size, 24.0) { seen = true }
+            }
+        }
+        if !seen && first < 100000.0 { to = first - 20.0 }
+    } else if end > 0.0 {
         if end + 20.0 > y + h { to = end + 20.0 - h }
         if top - 20.0 < to { to = top - 20.0 }
     }
@@ -181,9 +202,12 @@ priv fn strength(s: State, m: Map, r: Rib) -> f32 {
     let a: f32 = if quiet { 0.3 } else { 0.26 }
     if s.reviewed(r.target) { a = 0.07 }
     if m.any_lit { a = if r.lit { if quiet { 0.8 } else { 0.95 } } else { a * 0.35 } }
-    if s.hover == (Act.Go { to: r.target }) { a = std.num.min<f32>(a + 0.25, 1.0) }
+    if s.points(r) { a = std.num.min<f32>(a + 0.25, 1.0) }
     a
 }
+
+/// Whether the pointer is on this ribbon, or on something else that opens it.
+pub fn State.points(s: State, r: Rib) -> bool { s.hover == r.act || s.hover == (Act.Go { to: r.target }) }
 
 /// Name, size and kind or folder for one file or type.
 priv fn State.node_text(s: State, n: Node, old: bool) -> (str, str, str) {
@@ -191,7 +215,7 @@ priv fn State.node_text(s: State, n: Node, old: bool) -> (str, str, str) {
         if s.doc.types is .Some(t) {
             if index(n.key) is .Some(i) {
                 let x: view Type = if old { t.old[i] } else { t.new[i] }
-                return (x.name.clone(), many(n.size, "member"), x.kind.clone())
+                return (x.name.clone(), many(x.members.len(), "member"), x.kind.clone())
             }
         }
     }
@@ -200,8 +224,9 @@ priv fn State.node_text(s: State, n: Node, old: bool) -> (str, str, str) {
 }
 
 /// Code with nothing on the other side colors its own part of the file's bar, at `x1` or `x2`. A band
-/// runs from there across the map and fades out before the side it is missing from.
-priv fn Sheet.mark(mut p: Sheet, mut v: ui.View<Msg>, s: State, r: Rib, x1: f32, x2: f32, y: f32, alpha: f32, dim: bool) {
+/// runs from there across the map and fades out before the side it is missing from, or by the middle when
+/// `half` says there is one coming the other way.
+priv fn Sheet.mark(mut p: Sheet, mut v: ui.View<Msg>, s: State, r: Rib, x1: f32, x2: f32, y: f32, alpha: f32, dim: bool, half: bool) {
     let old = r.b is .None
     let h = if old { r.ah } else { r.bh }
     let color = hue(r.part.kind)
@@ -210,14 +235,15 @@ priv fn Sheet.mark(mut p: Sheet, mut v: ui.View<Msg>, s: State, r: Rib, x1: f32,
     p.tile(x, y - 1.0, 4.0, 1.0, ink(BG))
     p.tile(x, y, 4.0, h, ui.Color.over_srgb(ink(BG), color, a))
     let band = Ribbon { x0: x1 + 6.0, x1: x2 - 6.0, a0: y, a1: y + h, b0: y, b1: y + h, color: color.with_alpha(alpha), fade: if old { .Right } else { .Left } }
-    p.ribbons.push(band)
-    // Only the half that can be seen, so new and deleted code at the same height do not compete.
     let mid = (x1 + x2) * 0.5
+    if half { if old { band.x1 = mid } else { band.x0 = mid } }
+    p.ribbons.push(band)
+    // Only the half that is easy to see can be clicked.
     band.x0 = if old { x1 } else { mid }
     band.x1 = if old { mid } else { x2 }
-    p.hits.push(Hit { act: Act.Go { to: r.target }, shape: band, slack: 4.0 })
+    p.hits.push(Hit { act: r.act, shape: band, slack: 4.0 })
     if h >= 14.0 {
-        let room = (x2 - x1) * 0.4
+        let room = (x2 - x1) * 0.36
         let name = fit(mut v, r.part.name, plain(11.5), room, false)
         p.label(if old { x1 + 16.0 } else { x2 - 16.0 - room }, y + h * 0.5 - 8.0, room, name, if old { plain(11.5) } else { ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right) }, ink(if r.lit { BG } else if dim { MUTED } else { TEXT }))
     }
@@ -254,21 +280,25 @@ pub fn State.draw_map(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect, scroll
     }
     for r in m.ribs {
         if r.a is .Some(_) && r.b is .Some(_) { continue }
-        p.mark(mut v, s, r, x1, x2, (if r.b is .None { r.ay } else { r.by }) - scroll, strength(s, m, r), m.any_lit && !r.lit)
+        let half = false
+        for q in m.ribs {
+            if r.b is .None && q.a is .None && q.by < r.ay + r.ah && r.ay < q.by + q.bh { half = true }
+            if r.a is .None && q.b is .None && q.ay < r.by + r.bh && r.by < q.ay + q.ah { half = true }
+        }
+        p.mark(mut v, s, r, x1, x2, (if r.b is .None { r.ay } else { r.by }) - scroll, strength(s, m, r), m.any_lit && !r.lit, half)
     }
     for front in [false, true] {
         for r in m.ribs {
             if r.lit != front || r.a is .None || r.b is .None { continue }
             let ay = r.ay - scroll
             let by = r.by - scroll
-            let act = Act.Go { to: r.target }
             let dim = m.any_lit && !r.lit
             let color = hue(r.part.kind).with_alpha(strength(s, m, r))
             let shape = Ribbon { x0: x1 + 6.0, x1: x2 - 6.0, a0: ay, a1: ay + r.ah, b0: by, b1: by + r.bh, color }
             p.ribbons.push(shape)
-            p.hits.push(Hit { act, shape, slack: 4.0 })
+            p.hits.push(Hit { act: r.act, shape, slack: 4.0 })
             if r.bh >= 14.0 {
-                let room = (x2 - x1) * 0.6
+                let room = (x2 - x1) * 0.56
                 let name = fit(mut v, r.part.name, plain(11.5), room, false)
                 p.label(x2 - 16.0 - room, by + r.bh * 0.5 - 8.0, room, name, ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), ink(if r.lit && r.part.kind != MOVED { BG } else if dim { MUTED } else { TEXT }))
             }

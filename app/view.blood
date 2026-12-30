@@ -20,7 +20,8 @@ pub enum Msg {
     Clear
     /// `from` is where the map was drawn, which differs from `map_y` when it moved to show something.
     Map { dy: f32, from: f32, max: f32 }
-    Detail { dy: f32, dx: f32, max: f32, side: f32 }
+    /// `from` is where the code was drawn, which differs from the visit when it was put at one ribbon.
+    Detail { dy: f32, dx: f32, from: f32, max: f32, side: f32 }
     /// `off` is how far the pointer is from the divider it took hold of.
     Grab { act: Act, off: f32 }
     /// The new height or share for the divider being dragged.
@@ -44,8 +45,12 @@ pub fn on(mut s: State, m: Msg) {
             s.follow = false
             s.map_y = std.num.clamp(s.map_y + dy, 0.0, max)
         }
-        .Detail { dy, dx, max, side } => {
+        .Detail { dy, dx, from, max, side } => {
             if s.current() is .Some(_) {
+                if s.visits[s.at].seek {
+                    s.visits[s.at].y = from
+                    s.visits[s.at].seek = false
+                }
                 s.visits[s.at].y = std.num.clamp(std.num.min<f32>(s.visits[s.at].y, max) + dy, 0.0, max)
                 s.side = std.num.clamp(s.side + dx, 0.0, side)
             }
@@ -123,7 +128,7 @@ priv fn State.draw_looks(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
     let _ = p.words(mut v, PAD + 16.0, 53.0, w - 32.0, s.doc.looks[0].short, 12.5, ink(MUTED), 2u64)
     let x = PAD + w + 14.0
     let sw = wide - w - 14.0
-    let each = (at.h - 12.0) / 3.0
+    let each = (at.h - 6.0 * (n.to_f32() - 2.0)) / std.num.max<f32>(n.to_f32() - 1.0, 1.0)
     for i in 1..n {
         let y = (i - 1).to_f32() * (each + 6.0)
         let act = Act.Go { to: .Look { i } }
@@ -142,27 +147,32 @@ priv fn State.draw_looks(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
 priv fn State.draw_legend(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect) -> Sheet {
     let p = Sheet { at }
     let x = PAD
-    let on = false
-    if s.hover is .Go { to } {
-        for r in m.ribs { if r.target == to { on = true } }
-        if on {
-            let l = 0u64
-            let n = 0u64
-            let kinds: Vec<str> = []
-            for r in m.ribs {
-                if r.target != to { continue }
-                l += r.part.old
-                n += r.part.new
-                let k = KINDS[r.part.kind].clone()
-                if !kinds.contains(k) { kinds.push(move k) }
+    let title = ""
+    let l = 0u64
+    let n = 0u64
+    let kinds: Vec<str> = []
+    for r in m.ribs {
+        if !s.points(r) { continue }
+        title = if s.hover is .Pick { item, .. } { s.title(.Item { i: item }) } else { s.title(r.target) }
+        if s.mode == .Types {
+            l += r.part.old
+            n += r.part.new
+        } else {
+            for i in r.part.items {
+                l += s.doc.items[i].old
+                n += s.doc.items[i].new
             }
-            let title = s.title(to)
-            p.label(x, 9.0, 900.0, title, strong(12.0), ink(TEXT))
-            x += v.measure_text(title, strong(12.0)) + 12.0
-            let about = if s.mode == .Types { many(std.num.max<u64>(l, n), "member") } else { "$l removed, $n added" }
-            p.label(x, 9.0, 900.0, "$about. ${std.text.join(kinds, ", ")}", plain(12.0), ink(MUTED))
-            return p
         }
+        let k = KINDS[r.part.kind].clone()
+        if !kinds.contains(k) { kinds.push(move k) }
+    }
+    if !kinds.is_empty() {
+        let about = "${if s.mode == .Types { many(std.num.max<u64>(l, n), "member") } else { "$l removed, $n added" }}. ${std.text.join(kinds, ", ")}"
+        title = fit(mut v, title, strong(12.0), at.w - PAD * 2.0 - 12.0 - v.measure_text(about, plain(12.0)), false)
+        p.label(x, 9.0, at.w, title, strong(12.0), ink(TEXT))
+        x += v.measure_text(title, strong(12.0)) + 12.0
+        p.label(x, 9.0, at.w, about, plain(12.0), ink(MUTED))
+        return p
     }
     for k in 0..6u64 {
         let used = false
@@ -189,6 +199,20 @@ priv fn State.draw_legend(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect) ->
     }
     if !links.is_empty() && rx > x + 80.0 { p.label(rx - 74.0, 9.0, 80.0, "Not drawn", plain(12.0), ink(MUTED)) }
     p
+}
+
+/// A soft edge where the map goes on, and a bar that says how much of it is in view.
+priv fn Sheet.more(mut p: Sheet, scroll: f32) {
+    let max = p.full - p.at.h
+    if max < 1.0 { return }
+    let size = std.num.max<f32>(p.at.h * p.at.h / p.full, 24.0)
+    p.tiles.push(Tile { at: ui.Rect.new(p.at.w - 7.0, (p.at.h - size) * scroll / max, 4.0, size), fill: ink(RULE), radius: 2.0, edge_color: ink(RULE) })
+    for i in 0..8 {
+        let a = (i + 1).to_f32() / 8.0 * 0.85
+        for (cut, y) in [(scroll > 1.0, 21.0 - i.to_f32() * 3.0), (scroll < max - 1.0, p.at.h - 24.0 + i.to_f32() * 3.0)] {
+            if cut { p.ribbons.push(Ribbon { x0: 0.0, x1: p.at.w - 10.0, a0: y, a1: y + 3.0, b0: y, b1: y + 3.0, color: ink(BG).with_alpha(a), curved: false }) }
+        }
+    }
 }
 
 /// The line between the map and the code, which can be dragged.
@@ -252,7 +276,7 @@ priv fn State.draw_foot(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
 
 priv fn char(c: u32) -> ui.KeyIn { ui.KeyIn.Char { ch: c } }
 
-priv fn bind(mut v: ui.View<Msg>, page: f32, max: f32, side: f32) {
+priv fn bind(mut v: ui.View<Msg>, page: f32, from: f32, max: f32, side: f32) {
     let none = ui.Mods {}
     v.key(char(91u32), none, .Step { forward: false })
     v.key(char(93u32), none, .Step { forward: true })
@@ -267,7 +291,7 @@ priv fn bind(mut v: ui.View<Msg>, page: f32, max: f32, side: f32) {
     v.key(ui.KeyIn.Escape, none, .Clear)
     let moves: Vec<(ui.KeyIn, f32)> = [(ui.KeyIn.Down, 54.0), (ui.KeyIn.Up, -54.0), (ui.KeyIn.PageDown, page), (ui.KeyIn.PageUp, 0.0 - page), (ui.KeyIn.Space, page), (ui.KeyIn.Home, -10000000.0), (ui.KeyIn.End, 10000000.0)]
     for (key, dy) in moves {
-        v.key(key, none, .Detail { dy, dx: 0.0, max, side })
+        v.key(key, none, .Detail { dy, dx: 0.0, from, max, side })
     }
 }
 
@@ -291,7 +315,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let sheets: Vec<Sheet> = []
     sheets.push(s.draw_top(mut v, ui.Rect.new(0.0, 0.0, w, TOP)))
     sheets.push(s.draw_looks(mut v, ui.Rect.new(0.0, TOP, w, looks_h)))
-    sheets.push(s.draw_map(mut v, m, ui.Rect.new(0.0, map_top, w, map_h), map_at))
+    let map = s.draw_map(mut v, m, ui.Rect.new(0.0, map_top, w, map_h), map_at)
+    map.more(map_at)
+    sheets.push(move map)
     sheets.push(s.draw_legend(mut v, m, ui.Rect.new(0.0, map_top + map_h, w, LEGEND)))
     sheets.push(s.draw_shelf(ui.Rect.new(0.0, shelf_top, w, SHELF)))
     sheets.push(s.draw_bar(mut v, ui.Rect.new(0.0, bar_top, w, BAR)))
@@ -299,9 +325,15 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let across = s.side
     let body = s.draw_detail(mut v, ui.Rect.new(0.0, body_top, w, body_h), scroll, across)
     let max = std.num.max<f32>(body.full - body_h, 0.0)
-    if scroll > max {
-        // The code got shorter: new data, a wider window or a closed fold.
-        scroll = max
+    let to = scroll
+    if s.current() is .Some(_) {
+        let here = s.visits[s.at]
+        if here.seek { for (item, y) in body.starts { if here.item == .Some(item) { to = y - TOP_PAD } } }
+    }
+    // The code can also have got shorter: new data, a wider window or a closed fold.
+    to = std.num.min<f32>(to, max)
+    if to != scroll {
+        scroll = to
         body = s.draw_detail(mut v, ui.Rect.new(0.0, body_top, w, body_h), scroll, across)
     }
     let side = std.num.max<f32>(body.over, 0.0)
@@ -316,7 +348,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     sheets.push(move body)
     sheets.push(s.draw_foot(mut v, ui.Rect.new(0.0, h - FOOT, w, FOOT)))
 
-    bind(mut v, std.num.max<f32>(body_h - 40.0, 40.0), max, side)
+    bind(mut v, std.num.max<f32>(body_h - 40.0, 40.0), scroll, max, side)
     let root = v.style(ui.Style { bg: .Some(ink(BG)), clip_children: true })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         v.col("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -365,7 +397,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     if e.y >= map_top && e.y < shelf_top && m_h > map_h {
                         .Send(Msg.Map { dy, from: map_at, max: m_h - map_h })
                     } else {
-                        .Send(Msg.Detail { dy, dx, max, side })
+                        .Send(Msg.Detail { dy, dx, from: scroll, max, side })
                     }
                 }
                 _ => .Pass

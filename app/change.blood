@@ -22,10 +22,11 @@ pub struct Panel { old: Option<Code>, new: Option<Code>, folds: Vec<artery.Fold>
 /// One pair of ranges in a move. An empty path means there is nothing on that side.
 pub struct Part { item: u64, old: str, was: Run, new: str, now: Run }
 
-/// Some lines of the change that belong together. `left` says where they are, for lines no move covers.
-pub struct Thing { id: str, label: str, kind: u64, note: str, removed: u64, added: u64, old: str, new: str, panels: Vec<Panel>, quiet: Vec<Panel>, left: Option<str> }
+/// Some lines of the change that belong together. `removed` and `added` add up to what Git says. `was` and `now`
+/// are how many lines went across, which is more for a move in a renamed file. `left` says where they are, for lines no move covers.
+pub struct Thing { id: str, label: str, kind: u64, note: str, removed: u64, added: u64, was: u64, now: u64, old: str, new: str, panels: Vec<Panel>, quiet: Vec<Panel>, left: Option<str> }
 
-struct Text { lines: Vec<str> }
+struct Text { lines: Vec<str>, imports: Vec<bool> }
 
 pub struct Change {
     opened: Opened
@@ -55,7 +56,7 @@ fn Change.load(mut c: Change, end: End, path: str) needs { std.sys.Process, std.
     if known is .Some(_) { return }
     let lines = c.opened.repo.text(if end == .Old { c.opened.base } else { c.opened.head }, path)?
     let at = c.texts.len()
-    c.texts.push(Text { lines })
+    c.texts.push(Text { imports: import_blocks(lines), lines })
     let _ = if end == .Old { c.old_texts.insert(path.clone(), at) } else { c.new_texts.insert(path.clone(), at) }
 }
 
@@ -63,6 +64,12 @@ fn Change.load(mut c: Change, end: End, path: str) needs { std.sys.Process, std.
 fn Change.lines(c: Change, end: End, path: str) -> [str] from { c } {
     let .Some(i) = found(if end == .Old { c.old_texts } else { c.new_texts }, path) else { return c.texts[0].lines[0..0] }
     c.texts[i].lines[0..c.texts[i].lines.len()]
+}
+
+/// Blank lines, imports and comments, which are never worth pointing at.
+fn Change.is_trivial(c: Change, end: End, path: str, n: u64) -> bool {
+    let .Some(i) = found(if end == .Old { c.old_texts } else { c.new_texts }, path) else { return false }
+    c.texts[i].imports[n - 1] || c.rules.is_trivial(c.texts[i].lines[n - 1])
 }
 
 fn Change.slice(c: Change, end: End, path: str, r: Run) -> [str] from { c } {
@@ -131,6 +138,7 @@ fn Change.panel(c: Change, old: str, was: Run, new: str, now: Run) -> Panel {
     let twins: Vec<Twin> = if was.is_empty() || now.is_empty() { [] } else { c.rules.align(a, b) }
     for t in twins {
         let m = c.rules.mark(a[t.a], b[t.b])
+        if m.state == RENAMED && old == new && indent_matters(new) && indent(a[t.a]) != indent(b[t.b]) { m.state = CHANGED }
         left[t.a].state = m.state
         left[t.a].pieces = m.old.clone()
         right[t.b].state = m.state
@@ -193,7 +201,7 @@ fn percent(panels: [Panel]) -> f64 {
         same += p.same
         size += std.num.max(full_rows(p.old), full_rows(p.new))
     }
-    std.f64.round_ties_even(100.0 * same.to_f64() / std.num.max(size, 1u64).to_f64())
+    100.0 * same.to_f64() / std.num.max(size, 1u64).to_f64()
 }
 
 fn full_rows(code: Option<Code>) -> u64 {
@@ -211,24 +219,24 @@ fn Change.move_kind(c: Change, m: Move, panels: [Panel]) -> u64 {
     if m.kind is .Some(k) { return k }
     if m.from.is_empty() { return artery.NEW }
     if m.to.is_empty() { return artery.GONE }
-    if c.same_file(Part { item: 0u64, old: m.from[0].path.clone(), was: NONE, new: m.to[0].path.clone(), now: NONE }) { return artery.EDIT }
+    if m.from[0].path == m.to[0].path { return artery.EDIT }
     let pct = percent(panels)
-    if pct == 100.0 { artery.MOVED } else if pct >= 80.0 { artery.LIGHT } else { artery.REWORK }
+    if pct >= 100.0 { artery.MOVED } else if pct >= 80.0 { artery.LIGHT } else { artery.REWORK }
 }
 
-/// True when all that is left is names, imports, comments, blanks, or lines that only changed places.
+/// True when all that is left is names, imports, comments or blanks.
 fn Change.is_noise(c: Change, f: File, old: [u64], new: [u64]) -> bool {
     let sides: Vec<Vec<str>> = [[], []]
-    for n in old {
-        let t: view str = c.lines(.Old, f.old)[n - 1]
-        if !c.rules.is_trivial(t) { sides[0].push(c.rules.norm(t)) }
+    for k in 0..2 {
+        let end = if k == 0 { End.Old } else { End.New }
+        let path: view str = if k == 0 { f.old } else { f.new }
+        for n in if k == 0 { old } else { new } {
+            if c.is_trivial(end, path, n) { continue }
+            let t: view str = c.lines(end, path)[n - 1]
+            let front = if indent_matters(path) { indent(t) } else { "" }
+            sides[k].push("$front${c.rules.norm(t)}")
+        }
     }
-    for n in new {
-        let t: view str = c.lines(.New, f.new)[n - 1]
-        if !c.rules.is_trivial(t) { sides[1].push(c.rules.norm(t)) }
-    }
-    sides[0].sort()
-    sides[1].sort()
     sides[0] == sides[1]
 }
 
@@ -289,10 +297,8 @@ fn Change.one_sided(c: Change, f: File, left: [u64], mut quiet: Vec<Panel>) -> V
         let text = if gone { c.slice(.Old, f.old, r) } else { c.slice(.New, f.new, r) }
         let blank = true
         let trivial = true
-        for t in text {
-            if !is_blank(t) { blank = false }
-            if !c.rules.is_trivial(t) { trivial = false }
-        }
+        for t in text { if !is_blank(t) { blank = false } }
+        for n in r.from..r.to { if !c.is_trivial(if gone { .Old } else { .New }, if gone { f.old } else { f.new }, n) { trivial = false } }
         if blank { continue }
         let p = if gone { c.panel(f.old, r, "", NONE) } else { c.panel("", NONE, f.new, r) }
         if trivial { quiet.push(move p) } else { out.push(move p) }
@@ -308,9 +314,9 @@ fn Change.file_thing(c: Change, f: File, old: [u64], new: [u64]) -> Thing {
     let panels = if both { c.edits(f, mut quiet) } else { c.one_sided(f, if gone { old } else { new }, mut quiet) }
     let whole = if gone { old.len() == c.lines(.Old, f.old).len() } else { new.len() == c.lines(.New, f.new).len() }
     let id = if both { "edit:${f.new}" } else if gone { "gone:${f.old}" } else { "new:${f.new}" }
-    let label = if both { "Edits" } else if gone { if whole { "Deleted file" } else { "Deleted" } } else if whole { "New file" } else { "New code" }
-    let kind = if panels.is_empty() { artery.NAMES } else if both { artery.EDIT } else if gone { artery.GONE } else { artery.NEW }
-    Thing { id, label, kind, note: "", removed: old.len(), added: new.len(), old: f.old.clone(), new: f.new.clone(), panels, quiet, left: .Some(places_left(old, new)) }
+    let label = if both { if old.is_empty() { "New lines" } else if new.is_empty() { "Deleted lines" } else { "Edits" } } else if gone { if whole { "Deleted file" } else { "Deleted" } } else if whole { "New file" } else { "New code" }
+    let kind = if panels.is_empty() { artery.NAMES } else if both && !old.is_empty() && !new.is_empty() { artery.EDIT } else if gone || new.is_empty() { artery.GONE } else { artery.NEW }
+    Thing { id, label, kind, note: "", removed: old.len(), added: new.len(), was: old.len(), now: new.len(), old: f.old.clone(), new: f.new.clone(), panels, quiet, left: .Some(places_left(old, new)) }
 }
 
 fn Change.check_place(c: Change, what: str, end: End, p: Place) fails { Stop } {
@@ -347,11 +353,13 @@ fn Change.gather(mut c: Change, moves: [Move]) needs { std.sys.Process, std.sys.
         for p in c.parts { if p.item == i { panels.push(c.panel(p.old, p.was, p.new, p.now)) } }
         c.things.push(Thing {
             id: m.id.clone()
-            label: m.label.clone()
+            label: unmarked(m.label)
             kind: c.move_kind(m, panels)
             note: m.note.clone()
             removed: 0u64
             added: 0u64
+            was: 0u64
+            now: 0u64
             old: if m.from.is_empty() { "" } else { m.from[0].path.clone() }
             new: if m.to.is_empty() { "" } else { m.to[0].path.clone() }
             panels
@@ -359,6 +367,21 @@ fn Change.gather(mut c: Change, moves: [Move]) needs { std.sys.Process, std.sys.
             left: .None
         })
     }
+    c.sort_lines()?
+    for i in 0..moves.len() {
+        c.things[i].was = c.things[i].removed
+        c.things[i].now = c.things[i].added
+        for p in c.parts {
+            if p.item != i || !c.same_file(p) || p.old == p.new { continue }
+            c.things[i].was = std.num.max(c.things[i].was, p.was.len())
+            c.things[i].now = std.num.max(c.things[i].now, p.now.len())
+        }
+    }
+    c.check_all_there()?
+}
+
+/// Gives every changed line to the move that covers it, or to what is left of its file.
+fn Change.sort_lines(mut c: Change) fails { Stop } {
     for i in 0..c.diff.files.len() {
         let old: Vec<u64> = []
         let new: Vec<u64> = []
@@ -372,7 +395,6 @@ fn Change.gather(mut c: Change, moves: [Move]) needs { std.sys.Process, std.sys.
         c.rest[i] = .Some(c.things.len())
         c.things.push(move t)
     }
-    c.check_all_there()?
 }
 
 /// The counts must add up to what Git says, and no changed line may be missing from the panels.

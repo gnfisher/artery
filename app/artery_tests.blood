@@ -5,7 +5,7 @@ priv fn side(path: str, text: str) -> Option<Side> {
 }
 
 priv fn item(n: u64, id: str, kind: u64) -> Item {
-    Item { id: id.clone(), label: "Label $id", kind, note: [], old: 40, new: 40, blocks: [Block { id: n, old: side("a.go", "old $id"), new: side("b.go", "new $id"), folds: [] }], quiet: [] }
+    Item { id: id.clone(), label: "Label $id", kind, note: [], old: 40, new: 40, was: 40, now: 40, blocks: [Block { id: n, old: side("a.go", "old $id"), new: side("b.go", "new $id"), folds: [] }], quiet: [] }
 }
 
 priv fn pair(old: str, new: str, i: u64, tests: bool) -> Group {
@@ -55,7 +55,7 @@ test "Escape closes the code and the next step brings it back" {
 test "back returns to the same scroll position" {
     let s = State.open(sample())
     s.go(.Group { i: 0 })
-    on(mut s, .Detail { dy: 60.0, dx: 0.0, max: 200.0, side: 0.0 })
+    on(mut s, .Detail { dy: 60.0, dx: 0.0, from: 0.0, max: 200.0, side: 0.0 })
     s.go(.Group { i: 1 })
     assert s.scroll() == 0.0
     s.act(.Back)
@@ -207,8 +207,8 @@ test "the map is never one the change does not have" {
 test "code that got shorter scrolls from its new end" {
     let s = State.open(sample())
     s.go(.Group { i: 0 })
-    on(mut s, .Detail { dy: 900.0, dx: 0.0, max: 1000.0, side: 0.0 })
-    on(mut s, .Detail { dy: -40.0, dx: 0.0, max: 100.0, side: 0.0 })
+    on(mut s, .Detail { dy: 900.0, dx: 0.0, from: 0.0, max: 1000.0, side: 0.0 })
+    on(mut s, .Detail { dy: -40.0, dx: 0.0, from: 0.0, max: 100.0, side: 0.0 })
     assert s.scroll() == 60.0
 }
 
@@ -298,8 +298,8 @@ test "the map fits the height it is given" {
 
 test "a map too tall to fit keeps big moves thicker than small ones" {
     let d = sample()
-    d.items[1].old = 4
-    d.items[1].new = 4
+    d.items[1].was = 4
+    d.items[1].now = 4
     let s = State.open(move d)
     s.layout.map = 40.0
     let m = s.map(40.0)
@@ -330,4 +330,22 @@ test "panel sizes are kept for the next window, and a broken file gives the usua
         std.sys.Fs.write_atomic(std.path.join(t.path(), "layout.json"), std.bytes.of_str("{").view_of())?
         assert read_layout(dir) == (Layout {})
     }
+}
+
+test "one of two moves between the same files opens by itself, and scrolling starts from there" {
+    let d = sample()
+    d.groups[0].items.push(1)
+    d.groups.truncate(1)
+    for _ in 0..80 { d.items[0].blocks.push(Block { id: 9, old: side("a.go", "x"), new: side("b.go", "x"), folds: [] }) }
+    let s = State.open(move d)
+    let m = s.map(200.0)
+    assert m.ribs.len() == 2
+    s.act(m.ribs[1].act)
+    assert here(s) == "f:a.go>b.go"
+    assert s.lit_now() == [1u64]
+    on(mut s, .Detail { dy: 60.0, dx: 0.0, from: 500.0, max: 2000.0, side: 0.0 })
+    on(mut s, .Detail { dy: 60.0, dx: 0.0, from: 560.0, max: 2000.0, side: 0.0 })
+    assert s.scroll() == 620.0
+    s.go(.Group { i: 0 })
+    assert s.lit_now() == [0u64, 1u64]
 }

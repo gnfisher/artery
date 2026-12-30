@@ -7,22 +7,26 @@ const ROW: f32 = 18.0
 const HEAD: f32 = 30.0
 const MEMBER: f32 = 26.0
 const GRIP: f32 = 30.0
+const TOP_PAD: f32 = 14.0
 
-const QUIET_FOLD: u64 = 1000000000u64
-const GROUP_FOLD: u64 = 2000000000u64
+/// Folds are numbered from their block, with room for more folds than a block can have.
+const FOLDS: u64 = 1000000u64
+const QUIET_FOLD: u64 = 1000000000000000u64
+const GROUP_FOLD: u64 = 2000000000000000u64
 
 /// Where the next thing goes. `y` already has the scroll taken off.
 struct Pen {
     p: Sheet
     y: f32
     char_w: f32
+    scroll: f32
     /// Points that code is scrolled sideways.
     across: f32
 }
 
 priv fn change_count(old: u64, new: u64) -> str { "$old removed, $new added" }
 
-priv fn Pen.line(mut c: Pen, s: State, x: f32, y: f32, w: f32, l: Line, old: bool) {
+priv fn Pen.line(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, y: f32, w: f32, l: Line, old: bool) {
     let tint: ui.Color = match l.state {
         1u64 => hue(GONE).with_alpha(0.09)
         2u64 => hue(NEW).with_alpha(0.055)
@@ -35,6 +39,7 @@ priv fn Pen.line(mut c: Pen, s: State, x: f32, y: f32, w: f32, l: Line, old: boo
     c.p.label(x, y + 1.0, gutter - 6.0, "${l.n}", ui.Font.aligned(11.0, ui.FACE_MONO, ui.TextAlign.Right), ink(0x808080u32))
     c.p.label(x + gutter, y + 1.0, 12.0, sign, mono(12.0), ink(MUTED))
     let left = x + gutter + c.char_w * 2.0
+    for q in l.pieces { for i in 0..q.text.len() { if q.text.byte(i) >= 128u8 { return c.uneven(mut v, l, left, x + w - left, y, old) } } }
     let room = std.num.max<f32>((x + w - left) / c.char_w - 1.0, 0.0).to_u64()
     let from = (c.across / c.char_w).to_u64()
     let col = 0u64
@@ -53,13 +58,62 @@ priv fn Pen.line(mut c: Pen, s: State, x: f32, y: f32, w: f32, l: Line, old: boo
     c.p.over = std.num.max<f32>(c.p.over, (col + 2).to_f32() * c.char_w - (x + w - left))
 }
 
+const ZWJ: str = "\u{200d}"
+
+/// Whether a character is drawn as part of the one before it: a joiner, an accent, an emoji style or a skin tone.
+pub fn joins(ch: str) -> bool {
+    if ch.is_empty() { return false }
+    let a = ch.byte(0)
+    if a == 0xccu8 { return true }
+    if a == 0xcdu8 { return ch.byte(1) < 0xb0u8 }
+    for m in [ZWJ, "\u{fe0f}", "\u{1f3fb}", "\u{1f3fc}", "\u{1f3fd}", "\u{1f3fe}", "\u{1f3ff}"] { if ch == m { return true } }
+    false
+}
+
+/// The text of a line with characters that are not all one width, such as Japanese or emoji.
+priv fn Pen.uneven(mut c: Pen, mut v: ui.View<Msg>, l: Line, left: f32, w: f32, y: f32, old: bool) {
+    let x: f32 = 0.0 - c.across
+    let end = w - c.char_w
+    for q in l.pieces {
+        let n = count(q.text)
+        let shown = ""
+        let start = x
+        let k = 0u64
+        while k < n {
+            if x >= end {
+                x += (n - k).to_f32() * c.char_w
+                break
+            }
+            let ch = cut(q.text, k, k + 1)
+            k += 1
+            while k < n {
+                let next = cut(q.text, k, k + 1)
+                if !joins(next) && !ch.ends_with(ZWJ) { break }
+                ch.push(next)
+                k += 1
+            }
+            let wide = if ch.len() == 1 { c.char_w } else { v.measure_text(ch, mono(12.0)) }
+            if x >= 0.0 && x + wide <= end {
+                if shown.is_empty() { start = x }
+                shown.push(ch)
+            }
+            x += wide
+        }
+        if shown.is_empty() { continue }
+        let wide = v.measure_text(shown, mono(12.0))
+        if q.hot && l.state == 3 { c.p.tile(left + start, y, wide, ROW, hue(if old { GONE } else { NEW }).with_alpha(if old { 0.36 } else { 0.2 })) }
+        c.p.label(left + start, y + 1.0, wide + 8.0, shown, mono(12.0), ink(if l.soft { 0x9a9a9au32 } else { TEXT }))
+    }
+    c.p.over = std.num.max<f32>(c.p.over, x + c.across + c.char_w * 2.0 - w)
+}
+
 /// Lines `from..to` starting at `y`. Only those in view are drawn.
-priv fn Pen.lines(mut c: Pen, s: State, x: f32, y: f32, w: f32, side: Side, from: u64, to: u64, old: bool) -> f32 {
+priv fn Pen.lines(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, y: f32, w: f32, side: Side, from: u64, to: u64, old: bool) -> f32 {
     if from >= to { return 0.0 }
     let n = to - from
     let first = std.num.min<u64>(std.num.max<f32>((0.0 - y) / ROW, 0.0).to_u64(), n)
     let last = std.num.min<u64>(std.num.max<f32>((c.p.at.h - y) / ROW + 1.0, 0.0).to_u64(), n)
-    for i in first..last { c.line(s, x, y + i.to_f32() * ROW, w, side.lines[from + i], old) }
+    for i in first..last { c.line(mut v, s, x, y + i.to_f32() * ROW, w, side.lines[from + i], old) }
     n.to_f32() * ROW
 }
 
@@ -73,7 +127,7 @@ priv fn Pen.card(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, y: f32, w: f
             let f = b.folds[i]
             let (from, to) = if old { (f.a0, f.a1) } else { (f.b0, f.b1) }
             h += (from - at).to_f32() * ROW + ROW + 4.0
-            if s.unfolded.contains(b.id * 1000u64 + i) { h += (to - from + 1).to_f32() * ROW }
+            if s.unfolded.contains(b.id * FOLDS + i) { h += (to - from + 1).to_f32() * ROW }
             at = to + 1
         }
     }
@@ -94,18 +148,18 @@ priv fn Pen.card(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, y: f32, w: f
         for i in 0..b.folds.len() {
             let f = b.folds[i]
             let (from, to) = if old { (f.a0, f.a1) } else { (f.b0, f.b1) }
-            cy += c.lines(s, x, cy, w, side, at, from, old)
-            let act = Act.Unfold { id: b.id * 1000u64 + i }
-            let open = s.unfolded.contains(b.id * 1000u64 + i)
+            cy += c.lines(mut v, s, x, cy, w, side, at, from, old)
+            let act = Act.Unfold { id: b.id * FOLDS + i }
+            let open = s.unfolded.contains(b.id * FOLDS + i)
             c.p.tile(x + 1.0, cy + 2.0, w - 2.0, ROW, ink(if s.hover == act { SELECTED } else { HOVER }))
             c.p.label(x + 12.0, cy + 3.0, w, if open { "Hide ${to - from + 1} matching lines" } else { "${to - from + 1} matching lines" }, plain(11.0), ink(MUTED))
             c.p.click(x, cy, w, ROW + 4.0, act)
             cy += ROW + 4.0
-            if open { cy += c.lines(s, x, cy, w, side, from, to + 1, old) }
+            if open { cy += c.lines(mut v, s, x, cy, w, side, from, to + 1, old) }
             at = to + 1
         }
     }
-    let _ = c.lines(s, x, cy, w, side, at, side.lines.len(), old)
+    let _ = c.lines(mut v, s, x, cy, w, side, at, side.lines.len(), old)
     h
 }
 
@@ -142,12 +196,14 @@ priv fn Pen.block(mut c: Pen, mut v: ui.View<Msg>, s: State, b: Block, kind: u64
 
 priv fn Pen.item(mut c: Pen, mut v: ui.View<Msg>, s: State, i: u64) {
     let it: view Item = s.doc.items[i]
+    c.p.starts.push((i, c.y + c.scroll))
     if c.p.sees(c.y, 24.0) {
         c.p.tiles.push(Tile { at: ui.Rect.new(PAD, c.y + 5.0, 9.0, 9.0), fill: hue(it.kind), radius: 2.0, edge_color: hue(it.kind) })
-        c.p.label(PAD + 17.0, c.y, 1200.0, it.label, strong(13.0), ink(TEXT))
         let about = if KINDS[it.kind] == it.label { "" } else { KINDS[it.kind].clone() }
         if it.old + it.new > 0 { about = if about.is_empty() { change_count(it.old, it.new) } else { "$about, ${change_count(it.old, it.new)}" } }
-        c.p.label(PAD + 17.0 + v.measure_text(it.label, strong(13.0)) + 10.0, c.y + 1.0, 600.0, about, plain(12.0), ink(MUTED))
+        let label = fit(mut v, it.label, strong(13.0), c.p.at.w - PAD * 2.0 - 27.0 - v.measure_text(about, plain(12.0)), false)
+        c.p.label(PAD + 17.0, c.y, c.p.at.w, label, strong(13.0), ink(TEXT))
+        c.p.label(PAD + 17.0 + v.measure_text(label, strong(13.0)) + 10.0, c.y + 1.0, 600.0, about, plain(12.0), ink(MUTED))
     }
     c.y += 26.0
     if !it.note.is_empty() { c.y += c.p.words(mut v, PAD + 17.0, c.y, std.num.min<f32>(c.p.at.w - PAD * 2.0 - 17.0, 760.0), it.note, 13.0, ink(MUTED), 100u64) + 10.0 }
@@ -156,26 +212,26 @@ priv fn Pen.item(mut c: Pen, mut v: ui.View<Msg>, s: State, i: u64) {
         let act = Act.Unfold { id: QUIET_FOLD + i }
         // With nothing else to show, start open.
         let open = s.unfolded.contains(QUIET_FOLD + i) != it.blocks.is_empty()
-        c.row(s, PAD, "${if open { "Hide names" } else { "Names" }}, imports and comments, ${many(it.quiet.len(), "place")}", "", act)
+        c.row(mut v, s, PAD, "${if open { "Hide names" } else { "Names" }}, imports and comments, ${many(it.quiet.len(), "place")}", "", act)
         if open { for k in 0..it.quiet.len() { c.block(mut v, s, it.quiet[k], NAMES, i, true, k) } }
     }
     c.y += 14.0
 }
 
-priv fn Pen.row(mut c: Pen, s: State, x: f32, text: str, about: str, act: Act) {
+priv fn Pen.row(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, text: str, about: str, act: Act) {
     let w = c.p.at.w - x - PAD
     c.p.panel(x, c.y, w, 28.0, if s.hover == act { HOVER } else { BG }, RULE, 0.0)
-    c.p.label(x + 10.0, c.y + 5.0, w, text, plain(12.5), ink(if about.is_empty() { MUTED } else { TEXT }))
+    c.p.label(x + 10.0, c.y + 5.0, w, fit(mut v, text, plain(12.5), w - 36.0 - v.measure_text(about, plain(11.5)), !about.is_empty()), plain(12.5), ink(if about.is_empty() { MUTED } else { TEXT }))
     c.p.label(x, c.y + 6.0, w - 10.0, about, ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), ink(MUTED))
     c.p.click(x, c.y, w, 28.0, act)
     c.y += 32.0
 }
 
-priv fn Pen.group_row(mut c: Pen, s: State, g: u64, act: Act) {
+priv fn Pen.group_row(mut c: Pen, mut v: ui.View<Msg>, s: State, g: u64, act: Act) {
     let x: view Group = s.doc.groups[g]
     let path = if x.new.is_empty() { x.old.clone() } else { x.new.clone() }
     let done = if s.reviewed(.Group { i: g }) { "Reviewed, " } else { "" }
-    c.row(s, PAD, path, "$done${change_count(x.removed, x.added)}", act)
+    c.row(mut v, s, PAD, path, "$done${change_count(x.removed, x.added)}", act)
 }
 
 /// One type as a card of members. Returns its height.
@@ -184,8 +240,10 @@ priv fn Pen.type_card(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, w: f32,
     let head = type_head(mut v, t, w)
     let h = head + t.members.len().to_f32() * MEMBER + 6.0
     c.p.panel(x, c.y, w, h, PANEL, RULE, 1.0)
-    c.p.label(x + 12.0, c.y + 8.0, w, t.name, strong(13.5), ink(TEXT))
-    c.p.label(x + 22.0 + v.measure_text(t.name, strong(13.5)), c.y + 9.0, w, "${t.kind}, ${if old { "before" } else { "after" }}", plain(11.5), ink(MUTED))
+    let when = "${t.kind}, ${if old { "before" } else { "after" }}"
+    let name = fit(mut v, t.name, strong(13.5), w - 34.0 - v.measure_text(when, plain(11.5)), false)
+    c.p.label(x + 12.0, c.y + 8.0, w, name, strong(13.5), ink(TEXT))
+    c.p.label(x + 22.0 + v.measure_text(name, strong(13.5)), c.y + 9.0, w, when, plain(11.5), ink(MUTED))
     let _ = c.p.words(mut v, x + 12.0, c.y + 30.0, w - 24.0, t.does, 12.0, ink(MUTED), 20u64)
     for i in 0..t.members.len() {
         let m: view Member = t.members[i]
@@ -249,15 +307,19 @@ priv fn Pen.types(mut c: Pen, mut v: ui.View<Msg>, s: State, f: Flow) {
         }
     }
     c.y += std.num.max<f32>(ha, hb) + 12.0
-    c.p.label(PAD, c.y, 400.0, "Click a member to see its code.", plain(12.0), ink(MUTED))
+    let code = false
+    if a is .Some(i) { for m in t.old[i].members { if m.item is .Some(_) { code = true } } }
+    if b is .Some(i) { for m in t.new[i].members { if m.item is .Some(_) { code = true } } }
+    if code { c.p.label(PAD, c.y, 400.0, "Click a changed member to see its code.", plain(12.0), ink(MUTED)) }
     c.y += 30.0
 }
 
 pub fn State.draw_detail(s: State, mut v: ui.View<Msg>, at: ui.Rect, scroll: f32, across: f32) -> Sheet {
-    let c = Pen { p: Sheet { at }, y: 14.0 - scroll, across, char_w: v.measure_text("0000000000", mono(12.0)) / 10.0 }
+    let c = Pen { p: Sheet { at }, y: TOP_PAD - scroll, across, scroll, char_w: v.measure_text("0000000000", mono(12.0)) / 10.0 }
     let .Some(t) = s.current() else {
         let what = if s.doc.looks.is_empty() { "a ribbon" } else { "a sentence or a ribbon" }
-        c.p.label(PAD, 18.0, 900.0, "Click $what, or press ] to start reading. The code opens here and the map stays put.", plain(13.0), ink(MUTED))
+        let help = if !s.map_flows(s.mode).is_empty() { "Click $what, or press ] to start reading. The code opens here and the map stays put." } else if s.order(false).is_empty() { "There is no code to draw. The files are listed under the button above." } else { "There is nothing big enough to draw. Press ] to see what changed." }
+        c.p.label(PAD, 18.0, 900.0, help, plain(13.0), ink(MUTED))
         return c.p
     }
     match t {
@@ -271,13 +333,13 @@ pub fn State.draw_detail(s: State, mut v: ui.View<Msg>, at: ui.Rect, scroll: f32
         .More { tests } => {
             c.p.label(PAD, c.y, 900.0, "These files have real edits that are too small to draw.", plain(13.0), ink(MUTED))
             c.y += 30.0
-            for g in s.small(tests) { c.group_row(s, g, .Go { to: .Group { i: g } }) }
+            for g in s.small(tests) { c.group_row(mut v, s, g, .Go { to: .Group { i: g } }) }
         }
         .Names { tests } => {
             c.p.label(PAD, c.y, 900.0, "Nothing else changed in these files.", plain(13.0), ink(MUTED))
             c.y += 30.0
             for g in s.quiet(tests) {
-                c.group_row(s, g, .Unfold { id: GROUP_FOLD + g })
+                c.group_row(mut v, s, g, .Unfold { id: GROUP_FOLD + g })
                 if s.unfolded.contains(GROUP_FOLD + g) { for k in s.doc.groups[g].items { c.item(mut v, s, k) } }
             }
         }
@@ -285,7 +347,7 @@ pub fn State.draw_detail(s: State, mut v: ui.View<Msg>, at: ui.Rect, scroll: f32
             c.p.label(PAD, c.y, 1000.0, "These files were renamed, are binary, are empty, or only changed permissions.", plain(13.0), ink(MUTED))
             c.y += 30.0
             for path in s.doc.empty {
-                c.p.label(PAD + 10.0, c.y, at.w, path, plain(12.5), ink(TEXT))
+                c.p.label(PAD + 10.0, c.y, at.w, fit(mut v, path, plain(12.5), at.w - PAD * 2.0 - 10.0, true), plain(12.5), ink(TEXT))
                 c.y += 24.0
             }
         }

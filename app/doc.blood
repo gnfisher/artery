@@ -116,7 +116,7 @@ pub fn Page.doc(p: Page, open: str, turn: u64) -> artery.Doc fails { Stop } {
     for t in p.things {
         let blocks = p.blocks(t.panels, mut serial)
         let quiet = p.blocks(t.quiet, mut serial)
-        items.push(artery.Item { id: t.id.clone(), label: t.label.clone(), kind: t.kind, note: words(t.note)?, old: t.removed, new: t.added, blocks, quiet })
+        items.push(artery.Item { id: t.id.clone(), label: t.label.clone(), kind: t.kind, note: words(t.note)?, old: t.removed, new: t.added, was: t.was, now: t.now, blocks, quiet })
     }
     let groups: Vec<artery.Group> = []
     for b in p.bunches {

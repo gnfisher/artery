@@ -46,6 +46,8 @@ pub struct Sheet {
     full: f32 = 0.0
     /// How far the longest code line in view runs past its card, in points.
     over: f32 = 0.0
+    /// Where each item starts, before scrolling.
+    starts: Vec<(u64, f32)> = []
 }
 
 priv fn ease(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
@@ -147,30 +149,41 @@ pub fn fit(mut v: ui.View<Msg>, text: str, font: ui.Font, room: f32, tail: bool)
     out
 }
 
-/// Words wrapped to `w`. Returns the height used.
+/// Words wrapped to `w`, ending in dots when they need more than `max_lines`. Returns the height used.
 pub fn Sheet.words(mut p: Sheet, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, words: Vec<Word>, size: f32, color: ui.Color, max_lines: u64) -> f32 {
     if words.is_empty() { return 0.0 }
     let step = size * 1.55
     let space = size * 0.27
     let at: f32 = 0.0
     let line = 0u64
+    let end: f32 = 0.0
     for word in words {
+        if at > 0.0 { end = at }
         if word.look == 3 {
             line += 1
             at = 0.0
             continue
         }
         let font = if word.look == 1 { mono(size - 0.5) } else if word.look == 2 { strong(size) } else { plain(size) }
-        let wide = v.measure_text(word.text, font)
+        let text = fit(mut v, word.text, font, w, false)
+        let wide = v.measure_text(text, font)
         if word.gap && at > 0.0 { at += space }
         if at > 0.0 && at + wide > w {
             line += 1
             at = 0.0
         }
-        if line >= max_lines { return max_lines.to_f32() * step }
+        if line >= max_lines {
+            let dots = v.measure_text("...", plain(size))
+            if end + dots > w && !p.labels.is_empty() {
+                end = p.labels[p.labels.len() - 1].at.x - x
+                p.labels.truncate(p.labels.len() - 1)
+            }
+            p.label(x + end, y + (max_lines - 1).to_f32() * step, dots + 4.0, "...", plain(size), color)
+            return max_lines.to_f32() * step
+        }
         let ty = y + line.to_f32() * step
         if word.look == 1 { p.tile(x + at - 2.0, ty, wide + 4.0, size * 1.45, ink(SELECTED)) }
-        p.label(x + at, ty, wide + 4.0, word.text, font, if word.look == 0 { color } else { ink(TEXT) })
+        p.label(x + at, ty, wide + 4.0, text, font, if word.look == 0 { color } else { ink(TEXT) })
         at += wide
     }
     (line + 1).to_f32() * step

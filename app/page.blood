@@ -29,6 +29,12 @@ pub struct Page {
     shapes: Option<Shapes>
 }
 
+/// Titles are plain text, so code and strong marks would show up as they were typed.
+pub fn unmarked(text: str) -> str {
+    let out = std.text.replace(text, "`", "")
+    if std.text.split(out, "**").len() % 2 == 1 { std.text.replace(out, "**", "") } else { out }
+}
+
 fn once(mut xs: Vec<u64>, x: u64) { if !xs.contains(x) { xs.push(x) } }
 
 /// Things gathered by the pair of files they join, biggest first.
@@ -93,11 +99,11 @@ fn Change.view_of(mut c: Change, i: u64, e: Entry) -> View needs { std.sys.Proce
                 }
                 let kind = if !some { artery.STAYS } else if !all || (!was.is_empty() && !now.is_empty()) { artery.EDIT } else if was.is_empty() { artery.NEW } else { artery.GONE }
                 things.push(c.things.len())
-                c.things.push(Thing { id: "look:$i:$j", label: label.clone(), kind, note: "", removed: 0u64, added: 0u64, old: "", new: "", panels: [move panel], quiet: [], left: .None })
+                c.things.push(Thing { id: "look:$i:$j", label: unmarked(label), kind, note: "", removed: 0u64, added: 0u64, was: 0u64, now: 0u64, old: "", new: "", panels: [move panel], quiet: [], left: .None })
             }
         }
     }
-    View { title: e.title.clone(), short: e.short.clone(), text: e.text.clone(), things, lit }
+    View { title: unmarked(e.title), short: e.short.clone(), text: e.text.clone(), things, lit }
 }
 
 fn last_name(s: str) -> str {
@@ -228,7 +234,7 @@ fn Change.shapes(mut c: Change, spec: Kinds) -> Shapes needs { std.sys.Process, 
             let kind = artery.MOVED
             if x.contains("(") && !things.is_empty() {
                 let k = c.things[things[0]].kind
-                kind = if k == artery.NAMES || k == artery.EDIT { artery.MOVED } else { k }
+                kind = if k == artery.NAMES || k == artery.EDIT || c.things[things[0]].id.starts_with("edit:") { artery.MOVED } else { k }
             } else if c.row_text(.Old, old[a].rows[am]) != c.row_text(.New, new[b].rows[bm]) { kind = artery.LIGHT }
             joints.push(Joint { a, am, b, bm, kind, things })
         }
@@ -257,7 +263,7 @@ pub fn make_page(spec: Spec, scratch: str) -> Page needs { std.sys.Process, std.
         rest: Vec.filled<Option<u64>>(diff.files.len(), .None)
         old_files: std.Map.new()
         new_files: std.Map.new()
-        texts: [Text { lines: [] }]
+        texts: [Text { lines: [], imports: [] }]
         old_texts: std.Map.new()
         new_texts: std.Map.new()
         opened
@@ -275,13 +281,15 @@ pub fn make_page(spec: Spec, scratch: str) -> Page needs { std.sys.Process, std.
         if !new.is_empty() { c.new_files.insert(new, i) }
     }
     c.gather(spec.moves)?
+    // A renamed file with no edits has nothing to compare, unless a move says what went across.
+    empty.retain { path => !c.parts.any { p => p.new == path || p.old == path } }
     let bunches = c.bunches()
     let views: Vec<View> = []
     for i in 0..spec.looks.len() { views.push(c.view_of(i, spec.looks[i])?) }
     let shapes: Option<Shapes> = if spec.types is .Some(t) { .Some(c.shapes(t)?) } else { .None }
     let local = if spec.source is .Folders { .. } { true } else { false }
     Page {
-        title: spec.title.clone()
+        title: unmarked(spec.title)
         link: spec.link.clone()
         link_text: spec.link_text.clone()
         link_url: spec.link_url.clone()

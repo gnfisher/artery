@@ -20,7 +20,8 @@ pub struct Block { id: u64, old: Option<Side>, new: Option<Side>, folds: Vec<Fol
 pub struct Word { text: str, look: u64, gap: bool }
 
 @derive(std.Json)
-pub struct Item { id: str, label: str, kind: u64, note: Vec<Word>, old: u64, new: u64, blocks: Vec<Block>, quiet: Vec<Block> }
+/// `old` and `new` are how many lines Git says were removed and added. `was` and `now` are how many went across.
+pub struct Item { id: str, label: str, kind: u64, note: Vec<Word>, old: u64, new: u64, was: u64, now: u64, blocks: Vec<Block>, quiet: Vec<Block> }
 
 @derive(std.Json)
 pub struct Group { id: str, old: str, new: str, items: Vec<u64>, removed: u64, added: u64, tests: bool, moved: bool, quiet: bool, sig: str }
@@ -90,6 +91,8 @@ pub enum Target {
 pub enum Act {
     None
     Go { to: Target }
+    /// One of several ribbons between the same two files.
+    Pick { group: u64, item: u64 }
     Mode { to: Mode }
     Unfold { id: u64 }
     Keep
@@ -127,8 +130,9 @@ pub struct Part { kind: u64, old: u64, new: u64, name: str, items: Vec<u64> }
 /// Everything between one pair of files or types. An empty key means there is no such end.
 pub struct Flow { target: Target, old: str, new: str, parts: Vec<Part> }
 
+/// `item` is the one ribbon of a group that was clicked. `seek` keeps it at the top until the reader scrolls.
 @derive(Copy)
-pub struct Visit { target: Target, y: f32 }
+pub struct Visit { target: Target, y: f32, item: Option<u64> = .None, seek: bool = false }
 
 pub const LEAST_CARD: f32 = 240.0
 pub const MAX_DRAWN: u64 = 12u64
@@ -208,6 +212,8 @@ pub fn State.replace(mut s: State, move doc: Doc) {
     let kept: Vec<str> = []
     for t in s.kept { kept.push(s.mark(t)) }
     let here = if s.current() is .Some(t) { s.mark(t) } else { "" }
+    let picked: Vec<str> = []
+    for v in s.visits { picked.push(if v.item is .Some(k) { s.doc.items[k].id.clone() } else { "" }) }
     let asked = doc.turn != s.doc.turn
     s.flows = type_flows(doc)
     s.doc = move doc
@@ -218,7 +224,9 @@ pub fn State.replace(mut s: State, move doc: Doc) {
     let at = 0u64
     for i in 0..keys.len() {
         if s.marked(keys[i]) is .Some(t) {
-            visits.push(Visit { target: t, y: s.visits[i].y })
+            let item: Option<u64> = .None
+            for k in s.shows(t) { if s.doc.items[k].id == picked[i] { item = .Some(k) } }
+            visits.push(Visit { target: t, y: s.visits[i].y, item, seek: s.visits[i].seek && item is .Some(_) })
             if i <= s.at { at = visits.len() - 1 }
         }
     }
@@ -294,7 +302,7 @@ pub fn State.map_flows(s: State, m: Mode) -> Vec<Flow> {
         let parts: Vec<Part> = []
         for k in g.items {
             let it: view Item = s.doc.items[k]
-            if it.kind != NAMES { parts.push(Part { kind: it.kind, old: it.old, new: it.new, name: it.label.clone(), items: [k] }) }
+            if it.kind != NAMES { parts.push(Part { kind: it.kind, old: it.was, new: it.now, name: it.label.clone(), items: [k] }) }
         }
         out.push(Flow { target: .Group { i }, old: g.old.clone(), new: g.new.clone(), parts: move parts })
     }
@@ -307,17 +315,15 @@ priv fn copy_parts(parts: Vec<Part>) -> Vec<Part> {
     out
 }
 
-priv fn add_member(mut out: Vec<Flow>, old: str, new: str, kind: u64, name: str, items: Vec<u64>) {
+priv fn add_member(mut out: Vec<Flow>, old: str, new: str, kind: u64, name: str, items: Vec<u64>, l: u64, r: u64) {
     let at = out.len()
     for i in 0..out.len() { if out[i].old == old && out[i].new == new { at = i } }
     if at == out.len() { out.push(Flow { target: .Flow { i: at }, old: old.clone(), new: new.clone(), parts: [] }) }
-    let l = if old.is_empty() { 0u64 } else { 1u64 }
-    let r = if new.is_empty() { 0u64 } else { 1u64 }
     for i in 0..out[at].parts.len() {
         if out[at].parts[i].kind == kind {
             out[at].parts[i].old += l
             out[at].parts[i].new += r
-            out[at].parts[i].name.push(", $name")
+            if l + r > 1 || old.is_empty() || new.is_empty() { out[at].parts[i].name.push(", $name") }
             for x in items { out[at].parts[i].items.push(x) }
             return
         }
@@ -334,19 +340,30 @@ priv fn only(item: Option<u64>) -> Vec<u64> {
 priv fn type_flows(doc: Doc) -> Vec<Flow> {
     let out: Vec<Flow> = []
     let .Some(t) = doc.types else { return out }
-    for l in t.links { add_member(mut out, "${l.a}", "${l.b}", l.kind, t.new[l.b].members[l.bm].name, l.items) }
+    for i in 0..t.links.len() {
+        let l: view Link = t.links[i]
+        // Members that were merged or split are on several links, but count once.
+        let (a, b) = (1u64, 1u64)
+        for k in 0..i {
+            let x: view Link = t.links[k]
+            if x.a != l.a || x.b != l.b || x.kind != l.kind { continue }
+            if x.am == l.am { a = 0 }
+            if x.bm == l.bm { b = 0 }
+        }
+        add_member(mut out, "${l.a}", "${l.b}", l.kind, t.new[l.b].members[l.bm].name, l.items, a, b)
+    }
     for i in 0..t.new.len() {
         for j in 0..t.new[i].members.len() {
             let linked = false
             for l in t.links { if l.b == i && l.bm == j { linked = true } }
-            if !linked { add_member(mut out, "", "$i", NEW, t.new[i].members[j].name, only(t.new[i].members[j].item)) }
+            if !linked { add_member(mut out, "", "$i", NEW, t.new[i].members[j].name, only(t.new[i].members[j].item), 0, 1) }
         }
     }
     for i in 0..t.old.len() {
         for j in 0..t.old[i].members.len() {
             let linked = false
             for l in t.links { if l.a == i && l.am == j { linked = true } }
-            if !linked { add_member(mut out, "$i", "", GONE, t.old[i].members[j].name, only(t.old[i].members[j].item)) }
+            if !linked { add_member(mut out, "$i", "", GONE, t.old[i].members[j].name, only(t.old[i].members[j].item), 1, 0) }
         }
     }
     out
@@ -462,6 +479,12 @@ pub fn State.lit(s: State, t: Target) -> Vec<u64> {
     }
 }
 
+/// Items to highlight for what is open now, which can be one ribbon of a group.
+pub fn State.lit_now(s: State) -> Vec<u64> {
+    let .Some(t) = s.current() else { return [] }
+    if s.visits[s.at].item is .Some(k) { [k] } else { s.lit(t) }
+}
+
 /// `path:first-last (before or after)` for everything shown, so an agent can find it.
 pub fn State.places(s: State, t: Target) -> Vec<str> {
     let out: Vec<str> = []
@@ -558,11 +581,13 @@ priv fn State.face(mut s: State, t: Target) {
     if was != s.mode { s.map_y = 0.0 }
 }
 
-pub fn State.go(mut s: State, t: Target) {
-    let same = !s.visits.is_empty() && s.visits[s.at].target == t
+pub fn State.go(mut s: State, t: Target) { s.open_at(t, .None) }
+
+priv fn State.open_at(mut s: State, t: Target, item: Option<u64>) {
+    let same = !s.visits.is_empty() && s.visits[s.at].target == t && s.visits[s.at].item == item
     if !same {
         if !s.visits.is_empty() { s.visits.truncate(s.at + 1) }
-        s.visits.push(Visit { target: t, y: 0.0 })
+        s.visits.push(Visit { target: t, y: 0.0, item, seek: item is .Some(_) })
         s.at = s.visits.len() - 1
         s.side = 0.0
     }
@@ -622,6 +647,7 @@ pub fn State.act(mut s: State, a: Act) {
     match a {
         .None => {}
         .Go { to } => s.go(to)
+        .Pick { group, item } => s.open_at(.Group { i: group }, .Some(item))
         .Mode { to } => {
             if s.mode != to && s.has(to) {
                 s.mode = to

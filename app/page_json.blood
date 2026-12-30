@@ -153,6 +153,8 @@ pub fn Page.json(p: Page) -> str fails { Stop } {
         w.field_str("note", t.note)
         w.field_u64("l", t.removed)
         w.field_u64("r", t.added)
+        w.field_u64("was", t.was)
+        w.field_u64("now", t.now)
         w.key("blocks")
         put_panels(mut w, t.panels)
         w.key("quiet")

@@ -408,3 +408,64 @@ test "looking reports only open windows" {
         assert !said.contains("Closed one")
     }
 }
+
+test "edits that look like imports or spacing are still shown" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        write("$dir/before/deny.go", "func rule() string {\n\treturn \"allow\"\n}\n")?
+        write("$dir/after/deny.go", "func rule() string {\n\treturn \"deny\"\n}\n")?
+        write("$dir/before/space.go", "\tfail(\"no card\")\n")?
+        write("$dir/after/space.go", "\tfail(\"no  card\")\n")?
+        write("$dir/before/loop.py", "for x in xs:\n    add(x)\n    save()\n")?
+        write("$dir/after/loop.py", "for x in xs:\n    add(x)\nsave()\n")?
+        write("$dir/before/order.go", "\tsave(card)\n\tcharge(card)\n")?
+        write("$dir/after/order.go", "\tcharge(card)\n\tsave(card)\n")?
+        write("$dir/before/names.go", "import (\n\t\"os\"\n)\n\nif a {\n\tgo(b)\n}\n")?
+        write("$dir/after/names.go", "import (\n\t\"io\"\n)\n\n// Why not.\nif a {\n\t\tgo(b)\n}\n")?
+        let d = ready(folders(dir, "")?)?.doc("", 1)?
+        assert d.groups.len() == 5
+        for g in d.groups { assert g.quiet == (g.new == "names.go") }
+    }
+}
+
+test "a move in a renamed file is as wide as the code that went across" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        write("$dir/before/old.go", steps(0, 60))?
+        write("$dir/after/new.go", "${steps(0, 59)}\tlast(alpha)\n")?
+        let p = ready(folders(dir, ", \"moves\": [{\"id\": \"m\", \"title\": \"M\", \"from\": \"old.go:1-60\", \"to\": \"new.go:1-60\"}]")?)?
+        let d = p.doc("", 1)?
+        let at = d.items.find_index { i => i.id == "m" } ?? 99
+        assert (d.items[at].old, d.items[at].new) == (1u64, 1u64)
+        assert (d.items[at].was, d.items[at].now) == (60u64, 60u64)
+        // One line in 60 is different, so this is not a plain move.
+        assert d.items[at].kind == artery.LIGHT
+    }
+}
+
+test "lines only added to a file are new, and lines only taken out are deleted" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        write("$dir/before/more.go", steps(0, 20))?
+        write("$dir/after/more.go", steps(0, 30))?
+        write("$dir/before/less.go", steps(0, 30))?
+        write("$dir/after/less.go", steps(0, 20))?
+        let s = artery.State.open(ready(folders(dir, "")?)?.doc("", 1)?)
+        let m = s.map(200.0)
+        assert m.ribs.len() == 2
+        for r in m.ribs {
+            if r.part.kind == artery.NEW { assert r.a is .None && r.b is .Some(_) } else {
+                assert r.part.kind == artery.GONE && r.a is .Some(_) && r.b is .None
+            }
+        }
+    }
+}

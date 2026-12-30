@@ -13,8 +13,8 @@ pub fn is_blank(s: str) -> bool { s.trim_view().is_empty() }
 fn is_comment(s: str) -> bool {
     let t = s.trim_start_view()
     if t.starts_with("//") || t.starts_with("/*") || t.starts_with("*/") { return true }
-    if t.starts_with("#") { return !t.starts_with("#include") && !t.starts_with("#[") }
-    for mark in ["*", "--"] {
+    if t == "#" || t.starts_with("##") || t.starts_with("#!") { return true }
+    for mark in ["#", "*", "--"] {
         if t.starts_with(mark) && t.len() > mark.len() {
             return std.text.is_whitespace(std.text.decode_char(t, mark.len()).c)
         }
@@ -58,7 +58,28 @@ pub fn literal(s: str) -> str {
     out
 }
 
-/// What counts as the same code: package names in `ignore` are dropped, renames applied, spacing ignored.
+/// Which lines are inside a Go `import ( ... )` block, counting its last line.
+pub fn import_blocks(lines: [str]) -> Vec<bool> {
+    let out: Vec<bool> = []
+    let inside = false
+    for l in lines {
+        let t = l.trim_view()
+        out.push(inside)
+        if inside { inside = !t.starts_with(")") } else if t.starts_with("import") && t.ends_with("(") { inside = is_blank(t[6..t.len() - 1]) }
+    }
+    out
+}
+
+/// Languages where the space at the start of a line changes what it does.
+pub fn indent_matters(path: str) -> bool {
+    for end in [".py", ".pyi", ".yml", ".yaml", ".sass", ".haml", ".pug", ".nim"] { if path.ends_with(end) { return true } }
+    false
+}
+
+pub fn indent(line: str) -> str { line[0..line.len() - line.trim_start_view().len()].clone() }
+
+/// What counts as the same code: package names in `ignore` are dropped, renames applied, and spacing
+/// outside quotes ignored.
 pub struct Rules { drop: Option<regex.Matcher>, names: std.Map<str, str>, imports: regex.Matcher }
 
 pub fn Rules.new(ignore: [str], names: [(str, str)]) -> Rules fails { Stop } {
@@ -67,7 +88,7 @@ pub fn Rules.new(ignore: [str], names: [(str, str)]) -> Rules fails { Stop } {
     let drop: Option<regex.Matcher> = if any.is_empty() { .None } else { .Some(pattern("\\b(?:${std.text.join(any, "|")})\\.", "ignore")?) }
     let map = std.Map.new<str, str>()
     for n in names { let _ = map.insert(n.0.clone(), n.1.clone()) }
-    let imports = pattern(r#"^\s*(import\b|package\s|from\s+\S+\s+import\b|#include\b|using\s|use\s+[\w:]+|((\w+|\.)\s+)?"[\w./@-]+"\s*$|\)\s*$)"#, "the import rule")?
+    let imports = pattern(r#"^\s*(import\b|package\s|from\s+\S+\s+import\b|#include\b|using\s+(static\s+|namespace\s+)?[\w.:]+(\s*=\s*[\w.:<>]+)?\s*;|use\s+[\w:]+)"#, "the import rule")?
     Rules { drop, names: map, imports }
 }
 
@@ -88,8 +109,28 @@ pub fn Rules.norm(r: Rules, line: str) -> str {
     }
     kept.push(line[from..line.len()])
     let out = ""
-    for t in tokens(kept) { if !is_blank(t) { out.push(r.name(t)) } }
+    let all = tokens(kept)
+    let quote = ""
+    let escaped = false
+    for i in 0..all.len() {
+        let t: view str = all[i]
+        if quote.is_empty() {
+            if is_blank(t) { continue }
+            if (t == "\"" || t == "'" || t == "`") && closes(all, i) { quote = t.to_owned() }
+        } else if escaped { escaped = false } else if t == "\\" && quote != "`" { escaped = true } else if t == quote { quote = "" }
+        out.push(r.name(all[i]))
+    }
     out
+}
+
+/// Whether the quote at `at` has an end on the same line. An apostrophe in a comment does not.
+fn closes(all: [str], at: u64) -> bool {
+    let i = at + 1
+    while i < all.len() {
+        if all[i] == all[at] { return true }
+        i += if all[i] == "\\" && all[at] != "`" { 2u64 } else { 1u64 }
+    }
+    false
 }
 
 /// Blank lines, imports and comments, which are never worth pointing at.

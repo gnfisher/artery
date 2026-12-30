@@ -81,16 +81,16 @@ for(const m in MODES){
  if(rest[m].length)V['more:'+m]={t:'Smaller edits',n:'These files have real edits that are too small to draw.',list:rest[m].map(g=>g.id),mode:m};
  if(quiet[m].length)V['names:'+m]={t:'Only names, imports or comments',n:'Nothing else changed in these files.',closed:quiet[m],mode:m};
 }
-if(D.empty.length)V.empty={t:'No text to compare',n:'These files were renamed, are binary, are empty, or only changed permissions.',paths:D.empty,mode:'files'};
+if(D.empty.length)V.empty={t:'No text to compare',n:'These files were renamed, are binary, are empty, or only changed permissions.',paths:D.empty,mode:MODES.files.length||!MODES.tests.length?'files':'tests'};
 for(const id in I){const i=I[id];V['i:'+id]={t:/^(edit|new|gone|look):/.test(id)?i.label+' in '+base((i.blocks[0]||i.quiet[0]||{a:{p:''}}).b?.p||(i.blocks[0]||i.quiet[0])?.a?.p||''):i.label,n:'',items:[id],lit:[id]}}
 D.look.forEach(l=>V[l.id]={t:l.title,n:l.text,items:l.items,lit:l.lit});
 const tflow=[];
 if(T){
- const by={};const put=(a,b,kind,name,code)=>{const k='t:'+(a||'')+'>'+(b||'');by[k]=by[k]||{id:k,a,b,parts:{}};const q=by[k].parts[kind]=by[k].parts[kind]||{n:[],ids:[]};q.n.push(name);q.ids.push(...code)};
- T.links.forEach(([a,i,b,j,k,c])=>put(a,b,k,T.new[b].rows[j][0],c));
+ const by={};const put=(a,b,kind,name,code,i,j)=>{const k='t:'+(a||'')+'>'+(b||'');by[k]=by[k]||{id:k,a,b,parts:{}};const q=by[k].parts[kind]=by[k].parts[kind]||{n:[],ids:[],A:new Set(),B:new Set()};if(!a||!b||!q.B.has(j))q.n.push(name);if(a)q.A.add(i);if(b)q.B.add(j);q.ids.push(...code)};
+ T.links.forEach(([a,i,b,j,k,c])=>put(a,b,k,T.new[b].rows[j][0],c,i,j));
  const from=new Set(T.links.map(l=>l[0]+':'+l[1])),to=new Set(T.links.map(l=>l[2]+':'+l[3]));
- for(const b in T.new)T.new[b].rows.forEach((r,j)=>to.has(b+':'+j)||put(null,b,'new',r[0],[T.new[b].code[j]]));
- for(const a in T.old)T.old[a].rows.forEach((r,i)=>from.has(a+':'+i)||put(a,null,'gone',r[0],[T.old[a].code[i]]));
+ for(const b in T.new)T.new[b].rows.forEach((r,j)=>to.has(b+':'+j)||put(null,b,'new',r[0],[T.new[b].code[j]],0,j));
+ for(const a in T.old)T.old[a].rows.forEach((r,i)=>from.has(a+':'+i)||put(a,null,'gone',r[0],[T.old[a].code[i]],i,0));
  Object.values(by).forEach(f=>{tflow.push(f);const x=f.a&&T.old[f.a].name,y=f.b&&T.new[f.b].name;
   V[f.id]={t:x&&y?(x===y?x:x+' to '+y):x?'Dropped from '+x:'New on '+y,n:T.notes[(f.a||'')+'>'+(f.b||'')]||'',type:f,mode:'types'}});
 }
@@ -111,18 +111,18 @@ const cur=()=>at<0||clr?null:hist[at].id;
 
 // ----- map -----
 function flows(){
- if(mode==='types')return tflow.map(f=>({id:f.id,a:f.a,b:f.b,parts:Object.entries(f.parts).map(([k,q])=>({k,l:f.a?q.n.length:0,r:f.b?q.n.length:0,n:q.n.join(', '),ids:q.ids}))}));
- return shown[mode].map(g=>({id:g.id,a:g.a,b:g.b,parts:g.items.filter(i=>I[i].kind!=='names').map(i=>({k:I[i].kind,l:I[i].l,r:I[i].r,n:I[i].label,ids:[i]}))}));
+ if(mode==='types')return tflow.map(f=>({id:f.id,a:f.a,b:f.b,parts:Object.entries(f.parts).map(([k,q])=>({k,l:q.A.size,r:q.B.size,n:q.n.join(', '),ids:q.ids}))}));
+ return shown[mode].map(g=>({id:g.id,a:g.a,b:g.b,parts:g.items.filter(i=>I[i].kind!=='names').map(i=>({k:I[i].kind,l:I[i].was,r:I[i].now,n:I[i].label,ids:[i]}))}));
 }
 const FADES=['new','gone'].map(k=>`<linearGradient id="fade-${k}" class="${k}" ${k==='new'?'x1="0" x2="1"':'x1="1" x2="0"'}><stop offset="0" stop-opacity="0"/><stop offset="0.25" stop-opacity="0.16"/><stop offset="0.5" stop-opacity="0.5"/><stop offset="0.75" stop-opacity="0.84"/><stop offset="1" stop-opacity="1"/></linearGradient>`).join('');
 function draw(){
  const s=$('s'),W=s.clientWidth||900,narrow=W<620,nw=narrow?Math.min(130,W*.27):Math.min(250,W*.24),x1=nw,x2=W-nw,F=flows(),L=new Map(),R=new Map();
  const add=(M,k,v)=>{const o=M.get(k)||{k,v:0,q:[]};M.set(k,o);o.v+=v;return o};
- const Q=[];F.forEach(p=>p.parts.forEach(q=>{q.p=p;if(p.a&&(q.l||p.b))q.A=add(L,p.a,q.l);if(p.b&&(q.r||p.a))q.B=add(R,p.b,q.r);if(q.A)q.A.q.push(q);if(q.B)q.B.q.push(q);Q.push(q)}));
+ const Q=[];F.forEach(p=>p.parts.forEach(q=>{q.p=p;if(p.a&&(q.l||p.b&&q.k!=='new'))q.A=add(L,p.a,q.l);if(p.b&&(q.r||p.a&&q.k!=='gone'))q.B=add(R,p.b,q.r);if(q.A)q.A.q.push(q);if(q.B)q.B.q.push(q);Q.push(q)}));
  const left=[...L.values()].sort((x,y)=>!x.q.some(q=>q.B)-!y.q.some(q=>q.B)||y.v-x.v);left.forEach((o,i)=>o.i=i);
  const pull=o=>{const c=o.q.filter(q=>q.A);return c.length?c.reduce((n,q)=>n+q.A.i*(q.r+1),0)/c.reduce((n,q)=>n+q.r+1,0):1e6};
  const right=[...R.values()].sort((x,y)=>pull(x)-pull(y)||y.v-x.v);right.forEach((o,i)=>o.i=i);
- const room=Math.floor((x2-x1)*.6/6.6),names=[...left,...right].map(o=>base(o.k)),slot=32,gap=8,small=2.5,H0=Math.max(170,Math.min(320,innerHeight*.27)),rows=Math.max(left.length,right.length);
+ const room=Math.floor((x2-x1)*.56/6.6),names=[...left,...right].map(o=>base(o.k)),slot=32,gap=8,small=2.5,H0=Math.max(170,Math.min(320,innerHeight*.27)),rows=Math.max(left.length,right.length);
  const sum=X=>X.reduce((n,o)=>n+o.v,0),u=Math.min(mode==='types'?14:3,Math.max(.02,(Math.max(H0,rows*(slot+gap))-rows*gap)/Math.max(1,sum(left),sum(right))));
  const place=(X,side,other)=>{let y=4;X.forEach(o=>{o.y=y;let h=0;o.q.sort((a,b)=>(a[other]?a[other].i:1e6)-(b[other]?b[other].i:1e6)||DRAWN.indexOf(a.k)-DRAWN.indexOf(b.k));
   o.q.forEach(q=>{const n=side==='A'?q.l:q.r,t=Math.max(small,n*u);q['y'+side]=y+h;q['h'+side]=t;h+=t+1});o.h=h-1;y+=Math.max(o.h,slot)+gap});return y};
@@ -130,21 +130,22 @@ function draw(){
  s.setAttribute('viewBox',`0 0 ${W} ${H}`);s.style.height=H+'px';
  const c=cur(),hi=new Set((V[c]||{}).lit||[]),lit=q=>q.p.id===c||q.ids.some(i=>hi.has(i));
  s.classList.toggle('has',!!c&&Q.some(lit));
- const most=Math.floor((x2-x1)*.4/6.6),tip=q=>`${E(q.n)} - ${KN[q.k]}${mode==='types'?'':`, ${q.l} removed, ${q.r} added`}`;
+ const most=Math.floor((x2-x1)*.36/6.6),tip=q=>`${E(q.n)} - ${KN[q.k]}${mode==='types'?'':`, ${count(I[q.ids[0]])}`}`;
+ const half=q=>Q.some(z=>q.B?z.A&&!z.B&&z.yA<q.yB+q.hB&&q.yB<z.yA+z.hA:z.B&&!z.A&&z.yB<q.yA+q.hA&&q.yA<z.yB+z.hB);
  let h='',nodes='';
  F.sort((x,y)=>!!(x.a&&x.b)-!!(y.a&&y.b)).forEach(p=>{h+=`<g class="p" data-go="${E(p.id)}" tabindex="0" role="button" aria-label="${E(V[p.id].t)}">`;const tags=[];
   p.parts.forEach(q=>{let d;const m=(x1+x2)/2,a=x1+6,b=x2-6;
    if(q.A&&q.B)d=`M${a},${q.yA}C${m},${q.yA} ${m},${q.yB} ${b},${q.yB}V${q.yB+q.hB}C${m},${q.yB+q.hB} ${m},${q.yA+q.hA} ${a},${q.yA+q.hA}Z`;
    else if(q.A||q.B){
     const old=!q.B,y=old?q.yA:q.yB,t=old?q.hA:q.hB,x=old?x1:x2-4,c=`${q.k} ${lit(q)?'lit':''} ${done.has(p.id)?'done':''}`,named=t>=14&&!narrow,n=q.n.length>most?q.n.slice(0,most-3)+'...':q.n;
-    h+=`<g><title>${tip(q)}</title><rect x="${old?x1:m}" y="${y}" width="${m-x1}" height="${t}" fill="transparent"/><rect x="${x}" y="${y-1}" width="4" height="${t+1}" fill="var(--bg)"/><rect class="rib mark ${c}" x="${x}" y="${y}" width="4" height="${t}"/><rect class="rib band ${c}" x="${a}" y="${y}" width="${b-a}" height="${t}"/></g>`;
+    h+=`<g><title>${tip(q)}</title><rect x="${old?x1:m}" y="${y}" width="${m-x1}" height="${t}" fill="transparent"/><rect x="${x}" y="${y-1}" width="4" height="${t+1}" fill="var(--bg)"/><rect class="rib mark ${c}" x="${x}" y="${y}" width="4" height="${t}"/><rect class="rib band ${c}" x="${half(q)&&!old?m:a}" y="${y}" width="${half(q)?m-a:b-a}" height="${t}"/></g>`;
     if(named)tags.push([y+t/2+4,n,old]);return}else return;
    h+=`<path class="rib ${q.k} ${lit(q)?'lit':''} ${done.has(p.id)?'done':''}" d="${d}"><title>${tip(q)}</title></path>`;
    if(q.hB>=14&&!narrow)tags.push([q.yB+q.hB/2+4,q.n.length>room?q.n.slice(0,room-3)+'...':q.n])});
   tags.forEach(([y,n,old])=>h+=`<text class="lab" x="${old?x1+14:x2-14}" y="${y}" text-anchor="${old?'start':'end'}">${E(n)}</text>`);h+='</g>'});
  const chars=Math.floor((nw-12)/6.6),fit=t=>t.length<=chars?t:t.slice(0,chars-3)+'...';
  const under=(n,d,type,same)=>{if(!d)return n;if(type)return narrow?n:n+', '+d;if(narrow)return same?fit(base(d)):n;let q=d.split('/');while(q.length>1&&(n+', '+q.join('/')).length>chars)q.shift();return fit(n+', '+q.join('/'))};
- const node=(o,x,tx,anchor,side)=>{const type=mode==='types'&&T[side][o.k],name=type?type.name:base(o.k),n=many(o.v,type?'member':'line'),d=type?type.kind:dir(o.k);
+ const node=(o,x,tx,anchor,side)=>{const type=mode==='types'&&T[side][o.k],name=type?type.name:base(o.k),n=many(type?type.rows.length:o.v,type?'member':'line'),d=type?type.kind:dir(o.k);
   nodes+=`<rect class="bar" x="${x}" y="${o.y}" width="4" height="${o.h}"/><g><title>${E(type?type.name:o.k)}</title><text x="${tx}" y="${o.y+12}" text-anchor="${anchor}">${E(fit(name))}</text><text class="mut" x="${tx}" y="${o.y+27}" text-anchor="${anchor}">${E(under(n,d,type,names.some((x,i)=>x===base(o.k)&&[...left,...right][i].k!==o.k)))}</text></g>`};
  left.forEach(o=>node(o,x1,x1-8,'end','old'));right.forEach(o=>node(o,x2-4,x2+8,'start','new'));
  s.innerHTML=FADES+nodes+h;
@@ -173,7 +174,7 @@ function typeHTML(f){
    const links=T.links.filter(l=>side==='old'?l[0]===id&&l[1]===i:l[2]===id&&l[3]===i),mine=links.some(l=>(side==='old'?l[2]:l[0])===other)||(!other&&!links.length);
    const to=mine?r[1]:links.length?(side==='old'?'to ':'from ')+[...new Set(links.map(l=>side==='old'?T.new[l[2]].name:T.old[l[0]].name))].join(', '):side==='old'?'dropped':'new';
    const tag=t.code[i]?'button':'div';return`<${tag} class="${tag==='div'?'m ':''}${mine?'':'off'}" data-r="${i}"${t.code[i]?` data-go="${E('i:'+t.code[i])}"`:''}><span class="mm">${E(r[0])}</span><span class="to">${text(to)}</span></${tag}>`}).join('')}</div>`};
- return`<div class="tt ${f.a&&f.b?'':'row one'}">${f.a?one('old',f.a,f.b):''}${f.a&&f.b?'<svg aria-hidden="true"></svg>':''}${f.b?one('new',f.b,f.a):''}</div><p class="sm mut">Click a member to see its code.</p>`}
+ return`<div class="tt ${f.a&&f.b?'':'row one'}">${f.a?one('old',f.a,f.b):''}${f.a&&f.b?'<svg aria-hidden="true"></svg>':''}${f.b?one('new',f.b,f.a):''}</div>${[f.a&&T.old[f.a],f.b&&T.new[f.b]].some(t=>t&&t.code.some(Boolean))?'<p class="sm mut">Click a changed member to see its code.</p>':''}`}
 function joins(){
  document.querySelectorAll('#detail .row:not(.one):not(.tt)').forEach(r=>{const [a,s,b]=r.children;if(!r.clientHeight)return;
   if(innerWidth<=700){s.setAttribute('viewBox','0 0 10 10');s.innerHTML=`<rect class="rib ${r.dataset.k}" x="1" width="8" height="10" style="cursor:default;stroke:none"/>`;return}
@@ -185,7 +186,7 @@ function joins(){
 function refs(v){const ids=v.items||(v.type?[...new Set(T.links.filter(l=>l[0]===v.type.a&&l[2]===v.type.b).flatMap(l=>l[5]))]:[]),out=[];
  ids.forEach(i=>I[i].blocks.forEach(b=>['a','b'].forEach(k=>{if(b[k]){const [p,r]=where(b[k],k);out.push(`${p}:${r} (${k==='a'?'before':'after'})`)}})));return out}
 function detail(){
- const id=cur(),d=$('detail');if(!id){d.innerHTML=`<p class="note mut">Click ${D.look.length?'a sentence or a ribbon':'a ribbon'}. Its code opens here and the map stays put.</p>`;return}
+ const id=cur(),d=$('detail');if(!id){d.innerHTML=`<p class="note mut">${flows().length?`Click ${D.look.length?'a sentence or a ribbon':'a ribbon'}. Its code opens here and the map stays put.`:'There is nothing big enough to draw. The files are listed under the buttons above.'}</p>`;return}
  const v=V[id];
  d.innerHTML=`<div class="dh"><button class="b" id="back2">&lt; Map</button><button class="b" id="bk" aria-label="Back" ${at<1?'disabled':''}>&larr;</button><button class="b" id="fw" aria-label="Forward" ${at>=hist.length-1?'disabled':''}>&rarr;</button><h2 tabindex="-1">${E(v.t)}</h2><button class="b" id="ask" aria-expanded="false">Ask about this</button><button class="b" id="kp">${kept.includes(id)?'Kept':'Keep'}</button>${parts(id).length?`<button class="b" id="rv">${rv(id)}</button>`:''}</div>`
  +`<div id="af" hidden><label class="sm" for="aq">Copy this into your chat and add your question</label><textarea id="aq" spellcheck="false"></textarea><button class="b" id="cp">Copy</button> <span class="sm mut" id="as" aria-live="polite"></span></div>`
