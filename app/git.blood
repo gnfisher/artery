@@ -1,0 +1,197 @@
+/// Reads a change from Git.
+namespace artery.diff
+
+/// Why Artery cannot go on, in words for the person or agent who ran it.
+pub struct Stop { why: str }
+
+const MOST_OUTPUT: u64 = 1_073_741_824u64
+const DIFF: [str; 7] = ["diff", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--inter-hunk-context=0"]
+
+/// Settings that would point Git at another repository or index than the one it is given. A Git hook sets some of these.
+const ELSEWHERE: [str; 18] = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR",
+    "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR", "GIT_LITERAL_PATHSPECS", "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES",
+]
+
+/// Lines `from` up to but not including `to`. Empty when they are equal.
+@derive(Copy, Eq)
+pub struct Run { from: u64, to: u64 }
+
+pub fn Run.is_empty(r: Run) -> bool { r.from == r.to }
+pub fn Run.len(r: Run) -> u64 { r.to - r.from }
+pub fn Run.has(r: Run, n: u64) -> bool { n >= r.from && n < r.to }
+/// Counts both ends, as people write it: `3-9`, or `3` for one line.
+pub fn Run.label(r: Run) -> str { if r.len() == 1 { "${r.from}" } else { "${r.from}-${r.to - 1}" } }
+
+pub const NONE: Run = Run { from: 0u64, to: 0u64 }
+
+@derive(Copy)
+pub struct Hunk { old: Run, new: Run }
+
+/// `old` is empty for a new file and `new` is empty for a deleted one.
+pub struct File { old: str, new: str, hunks: Vec<Hunk> }
+
+pub struct Repo { path: str }
+
+pub fn vec(xs: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in xs { out.push(x.clone()) }
+    out
+}
+
+pub fn told(e: std.sys.Exit) -> bool { if e is .Code(c) { c == 0u8 } else { false } }
+
+/// Runs a program and returns what it printed. Bytes that are not text are replaced.
+pub fn run(program: str, args: [str], extra: [str]) -> str needs { std.sys.Process, std.sys.Env } fails { Stop } {
+    let cmd = std.sys.command(program)
+    cmd.args = vec(args)
+    if program == "git" || !extra.is_empty() {
+        let env = vec(extra)
+        for v in std.sys.Env.vars() {
+            let key = "${v.0}="
+            let mine = program == "git" && ELSEWHERE[..].any({ x => x == v.0 })
+            for x in extra { if x.starts_with(key) { mine = true } }
+            if !mine { env.push("${v.0}=${v.1}") }
+        }
+        cmd.env = .Some(move env)
+    }
+    let out = std.sys.run_bytes(cmd, MOST_OUTPUT) catch { e => fail Stop { why: "could not run $program: $e" } }
+    let said = std.Vec.into_str_lossy(out.stderr.clone())
+    if !told(out.status) {
+        let first: Vec<str> = []
+        for a in args { if first.len() < 3 && a != "-C" && a != "-c" { first.push(a.clone()) } }
+        fail Stop { why: "$program ${std.text.join(first, " ")}: ${said.trim_view()}" }
+    }
+    if out.truncated { fail Stop { why: "$program printed more than Artery can read" } }
+    std.Vec.into_str_lossy(out.stdout.clone())
+}
+
+pub fn Repo.git_with(r: Repo, args: [str], extra: [str]) -> str needs { std.sys.Process, std.sys.Env } fails { Stop } {
+    let all: Vec<str> = ["-C", r.path.clone(), "-c", "core.quotePath=false", "-c", "core.hooksPath=/dev/null"]
+    for a in args { all.push(a.clone()) }
+    run("git", all, extra)?
+}
+
+pub fn Repo.git(r: Repo, args: [str]) -> str needs { std.sys.Process, std.sys.Env } fails { Stop } { r.git_with(args, [])? }
+
+/// The same, for commands that print one value.
+pub fn Repo.ask(r: Repo, args: [str]) -> str needs { std.sys.Process, std.sys.Env } fails { Stop } { r.git(args)?.trim() }
+
+fn artery_name() -> Vec<str> {
+    vec(["GIT_AUTHOR_NAME=artery", "GIT_AUTHOR_EMAIL=artery@localhost", "GIT_COMMITTER_NAME=artery", "GIT_COMMITTER_EMAIL=artery@localhost"])
+}
+
+/// A commit of the working tree, untracked files included, without touching the index or a branch.
+fn Repo.snapshot(r: Repo, scratch: str) -> str needs { std.sys.Process, std.sys.Env } fails { Stop } {
+    let own = vec(["GIT_INDEX_FILE=${std.path.join(scratch, "index")}"])
+    let _ = r.git_with(["read-tree", "HEAD"], own)?
+    let _ = r.git_with(["add", "-A"], own)?
+    let tree = r.git_with(["write-tree"], own)?.trim()
+    r.git_with(["commit-tree", tree, "-p", "HEAD", "-m", "artery snapshot"], artery_name())?.trim()
+}
+
+pub fn Repo.commit(r: Repo, name: str) -> str needs { std.sys.Process, std.sys.Env } fails { Stop } {
+    r.ask(["rev-parse", "--verify", "--end-of-options", "$name^{commit}"])?
+}
+
+/// Lines of a file. Line n is at index n-1.
+pub fn Repo.text(r: Repo, rev: str, path: str) -> Vec<str> needs { std.sys.Process, std.sys.Env } fails { Stop } {
+    let lines = std.text.split(r.git(["show", "$rev:$path"])?, "\n")
+    if !lines.is_empty() && lines[lines.len() - 1].is_empty() { lines.truncate(lines.len() - 1) }
+    lines
+}
+
+/// Where a change comes from: two folders, or a repository and two commits. An empty `head` is the working tree.
+pub enum Source { Folders { before: str, after: str }, Commits { repo: str, base: str, head: str } }
+
+pub struct Opened { repo: Repo, base: str, head: str }
+
+pub fn Source.open(s: Source, scratch: str) -> Opened needs { std.sys.Process, std.sys.Env } fails { Stop } {
+    match s {
+        .Folders { before, after } => {
+            let repo = Repo { path: scratch.clone() }
+            let _ = repo.git(["init", "-q"])?
+            let revs: Vec<str> = []
+            for dir in [before.clone(), after.clone()] {
+                let _ = repo.git(["--work-tree", dir.clone(), "add", "-A"])?
+                let _ = repo.git_with(["-c", "commit.gpgSign=false", "commit", "-q", "--allow-empty", "-m", "side"], artery_name())?
+                revs.push(repo.ask(["rev-parse", "HEAD"])?)
+            }
+            Opened { repo, base: revs[0].clone(), head: revs[1].clone() }
+        }
+        .Commits { repo, base, head } => {
+            let r = Repo { path: repo.clone() }
+            let to = if head.is_empty() { r.snapshot(scratch)? } else { r.commit(head)? }
+            let from = r.ask(["merge-base", base.clone(), to.clone()])?
+            Opened { repo: r, base: from, head: to }
+        }
+    }
+}
+
+fn number(s: str) -> u64 fails { Stop } { std.text.parse_u64(s) catch { _ => fail Stop { why: "git printed a number Artery cannot read: $s" } } }
+
+/// `12` or `12,3`, without its sign.
+fn hunk_side(s: str) -> Run fails { Stop } {
+    let body = s[1..s.len()].clone()
+    let parts = std.text.split(body, ",")
+    let at = number(parts[0])?
+    let count = if parts.len() > 1 { number(parts[1])? } else { 1u64 }
+    Run { from: at, to: at + count }
+}
+
+pub struct Diff { files: Vec<File>, removed: u64, added: u64 }
+
+pub fn Opened.diff(o: Opened) -> Diff needs { std.sys.Process, std.sys.Env } fails { Stop } {
+    let asked = vec(DIFF)
+    for x in ["--name-status", "-z", o.base.clone(), o.head.clone()] { asked.push(x.clone()) }
+    let names = std.text.split(o.repo.git(asked)?, "\0")
+    let files: Vec<File> = []
+    let i = 0u64
+    while i + 1 < names.len() {
+        let s: view str = names[i]
+        if s.starts_with("R") || s.starts_with("C") {
+            files.push(File { old: names[i + 1].clone(), new: names[i + 2].clone(), hunks: [] })
+            i += 3
+        } else {
+            let old = names[i + 1].clone()
+            let new = names[i + 1].clone()
+            if s.starts_with("A") { old = "" }
+            if s.starts_with("D") { new = "" }
+            files.push(File { old, new, hunks: [] })
+            i += 2
+        }
+    }
+    let removed = 0u64
+    let added = 0u64
+    for f in mut files {
+        let args = vec(DIFF)
+        for x in ["-U0", o.base.clone(), o.head.clone(), "--"] { args.push(x.clone()) }
+        if !f.old.is_empty() { args.push(":(top,literal)${f.old}") }
+        if !f.new.is_empty() && f.new != f.old { args.push(":(top,literal)${f.new}") }
+        let raw = o.repo.git(args)?
+        for line in std.text.split_views(raw, "\n") {
+            if !line.starts_with("@@ -") { continue }
+            let word = std.text.splitn(line.to_owned(), " ", 4)
+            let h = Hunk { old: hunk_side(word[1])?, new: hunk_side(word[2])? }
+            removed += h.old.len()
+            added += h.new.len()
+            f.hunks.push(h)
+        }
+    }
+    let counted = vec(DIFF)
+    for x in ["--numstat", "-z", o.base.clone(), o.head.clone()] { counted.push(x.clone()) }
+    let want_removed = 0u64
+    let want_added = 0u64
+    for entry in std.text.split(o.repo.git(counted)?, "\0") {
+        let cell = std.text.splitn(entry, "\t", 3)
+        // Binary files have dashes here, and a renamed file's two paths have no counts.
+        if cell.len() < 3 || cell[0] == "-" { continue }
+        want_added += number(cell[0])?
+        want_removed += number(cell[1])?
+    }
+    if removed != want_removed || added != want_added {
+        fail Stop { why: "counted $removed removed and $added added lines but git says $want_removed and $want_added" }
+    }
+    Diff { files, removed, added }
+}

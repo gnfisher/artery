@@ -1,4 +1,5 @@
-/// The program: one window for one folder. The folder holds `view.json`, which agents replace, and
+/// The program. Agents run the commands in `USAGE`; `show` runs `window`, which is one window for one folder.
+/// The folder holds `view.json`, which agents replace, and
 /// `state.json`, which says what the reader is looking at.
 namespace artery
 
@@ -61,7 +62,7 @@ priv fn cursor(s: State) -> ui.PointerCursor {
     }
 }
 
-/// Python waits to see `turn` here before it says the change is on screen.
+/// `show` waits to see `turn` here before it says the change is on screen.
 priv fn save(mut s: State, dir: str) needs { std.sys.Fs, std.sys.Stdio } {
     if !s.dirty { return }
     let text = std.json.encode(s.report())
@@ -147,21 +148,81 @@ priv fn try_load(dir: str) -> Option<Doc> needs { std.sys.Fs } {
     .Some(move d)
 }
 
+const USAGE: str = "Usage:
+  artery start <what> <change.json> [--repo <folder>]   begin a change file
+  artery show <change.json> [--open <name>]             put it in its window
+  artery looking                                        say what the reader has open
+  artery build <change.json> <page.html>                make a web page of it
+<what> is a pull request link, a range such as main..topic, or a branch to compare your files with."
+
+/// Takes `--name value` or `--name=value` out of `args`.
+priv fn option(mut args: Vec<str>, name: str) -> Option<str> {
+    let rest: Vec<str> = []
+    let value: Option<str> = .None
+    let next = false
+    for a in args {
+        if next {
+            value = .Some(a.clone())
+            next = false
+        } else if a == name {
+            next = true
+        } else if a.starts_with("$name=") {
+            value = .Some(a[name.len() + 1..a.len()].clone())
+        } else {
+            rest.push(a.clone())
+        }
+    }
+    if next { rest.push(name.clone()) }
+    args = rest
+    value
+}
+
+priv fn hold(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, ui.WindowHost } {
+    // The file is `.window.lock`. `show` and `looking` take it for an instant to see whether a window is open.
+    let lock = std.sys.Fs.lock_path_within(std.path.join(dir, "window"), std.time.millis(1500)) ?? {
+        std.sys.Stdio.eprintln("artery: a window is already open for $dir")
+        return 3u8
+    }
+    let code = window(dir)
+    lock.release()
+    code
+}
+
+priv fn usage() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(USAGE)
+    2u8
+}
+
+priv fn failed(e: diff.Stop) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("artery: ${e.why}")
+    1u8
+}
+
+priv fn obey(mut args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, ui.WindowHost } fails { diff.Stop } {
+    if args.is_empty() { return usage() }
+    let verb = args.remove(0) ?? ""
+    let repo = if verb == "start" { option(mut args, "--repo") ?? "." } else { "" }
+    let open = if verb == "show" { option(mut args, "--open") ?? "" } else { "" }
+    if args.any({ a => a.starts_with("-") }) { return usage() }
+    if verb == "start" && args.len() == 2 {
+        diff.start(args[0], args[1], repo)?
+    } else if verb == "show" && args.len() == 1 {
+        diff.show(args[0], open)?
+    } else if verb == "looking" && args.is_empty() {
+        diff.say(diff.looking())?
+    } else if verb == "build" && args.len() == 2 {
+        diff.build(args[0], args[1])?
+    } else if verb == "window" && args.len() == 1 {
+        return hold(args[0])
+    } else {
+        return usage()
+    }
+    0u8
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost } {
         let args = std.os.args()
-        if args.is_empty() || args[0].starts_with("--") {
-            std.sys.Stdio.eprintln("Usage: artery-window <folder>. Agents start it with: python3 artery.py show change.json")
-            return 2u8
-        }
-        let dir = args[0].clone()
-        // The file is `.window.lock`. Python takes it for an instant to see whether a window is open.
-        let lock = std.sys.Fs.lock_path_within(std.path.join(dir, "window"), std.time.millis(1500)) ?? {
-            std.sys.Stdio.eprintln("artery: a window is already open for $dir")
-            return 3u8
-        }
-        let code = window(dir)
-        lock.release()
-        code
+        obey(mut args) catch { e => failed(e) }
     }
 }

@@ -12,41 +12,49 @@ change the window while you read, and see what you have open.
 
 ## Set up
 
-You need an Apple silicon Mac with macOS 15 or later, Python 3.9 or later, Git and [Blood](https://blood-lang.org)
-0.0.26. Pull requests also need the `gh` command, signed in.
+You need an Apple silicon Mac with macOS 15 or later, Git and [Blood](https://blood-lang.org) 0.0.26. Pull requests also
+need the `gh` command, signed in.
 
 ```sh
-make    # builds app/artery-window
+make    # builds Artery.app
 ```
+
+The commands below use the program inside the app:
+
+```sh
+alias artery="$PWD/Artery.app/Contents/MacOS/artery"
+```
+
+Opening Artery from Finder does nothing useful, because it needs a change to show.
 
 ## Use it
 
 ```sh
 # Try the example
-python3 artery.py show example/change.json
+artery show example/change.json
 
 # Start on a pull request, using a local clone
-python3 artery.py start https://github.com/owner/repo/pull/1 change.json --repo ~/code/repo
-python3 artery.py show change.json
+artery start https://github.com/owner/repo/pull/1 change.json --repo ~/code/repo
+artery show change.json
 
 # Or on your own work: everything since main, committed or not
-python3 artery.py start main change.json --repo ~/code/repo
+artery start main change.json --repo ~/code/repo
 
 # Or on a run of commits
-python3 artery.py start v1.2..v1.3 change.json --repo ~/code/repo
+artery start v1.2..v1.3 change.json --repo ~/code/repo
 
 # Show it again after editing change.json, and open one thing
-python3 artery.py show change.json --open look:1
+artery show change.json --open look:1
 
 # See what the reader has open and what they have reviewed
-python3 artery.py looking
+artery looking
 ```
 
 Each change has one window. Showing it again updates that window and leaves the reader where they were, unless `--open`
 says otherwise.
 
-`python3 artery.py build change.json page.html` makes the same view as one web page. Use it where a window cannot go,
-such as an agent's side panel.
+`artery build change.json page.html` makes the same view as one web page. Use it where a window cannot go, such as an
+agent's side panel.
 
 ## In the window
 
@@ -79,11 +87,11 @@ longer need it.
 make skill    # writes dist/artery
 ```
 
-`dist/artery` is a complete agent skill: the instructions, the scripts and the window program. Copy it into the folder
-your agent reads skills from, such as `.github/skills/` in a repository. The people using it need macOS and Python, but
-not Blood.
+`dist/artery` is a complete agent skill: the instructions, an example and `Artery.app`. Copy it into the folder your
+agent reads skills from, such as `.github/skills/` in a repository. The people using it need an Apple silicon Mac with
+macOS 15 or later, but not Blood.
 
-Copy it with Git or `cp`. The program is not signed by an Apple developer account, so macOS blocks it if it arrives as a
+Copy it with Git or `cp`. The app is not signed by an Apple developer account, so macOS blocks it if it arrives as a
 browser download.
 
 [skill/SKILL.md](skill/SKILL.md) is what the agent reads. [skill/change-file.md](skill/change-file.md) describes the change

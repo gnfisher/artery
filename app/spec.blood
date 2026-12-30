@@ -1,0 +1,248 @@
+/// Reads the change file: what a person or agent decided. Anything it does not know is an error, so a typing
+/// mistake is never silently ignored.
+namespace artery.diff
+
+pub struct Place { path: str, run: Run }
+
+pub struct Move { id: str, label: str, kind: Option<u64>, note: str, from: Vec<Place>, to: Vec<Place> }
+
+pub enum Show { Move { id: str }, Code { label: str, from: Option<Place>, to: Option<Place> } }
+
+pub struct Entry { title: str, short: str, text: str, show: Vec<Show> }
+
+/// `at` is where the member is declared. Artery finds it when the change file does not say.
+pub struct Row { name: str, note: str, at: Option<Place> }
+
+pub struct Kind { id: str, name: str, kind: str, does: str, file: str, rows: Vec<Row> }
+
+pub struct Tie { old: str, new: str, members: str, note: Option<str> }
+
+pub struct Kinds { old: Vec<Kind>, new: Vec<Kind>, ties: Vec<Tie> }
+
+pub struct Spec {
+    title: str
+    link: str
+    link_text: str
+    link_url: str
+    source: Source
+    ignore: Vec<str>
+    renames: Vec<(str, str)>
+    tests: str
+    looks: Vec<Entry>
+    moves: Vec<Move>
+    types: Option<Kinds>
+}
+
+pub const KIND_NAMES: [str; 8] = ["moved", "light", "rework", "edit", "new", "gone", "names", "stays"]
+
+fn check(what: str, v: std.json.Value, known: [str]) fails { Stop } {
+    let .Object { keys } = v else { fail Stop { why: "$what must be an object" } }
+    let bad: Vec<str> = []
+    for i in 0..keys.len() {
+        let ok = false
+        for x in known { if x == keys[i] { ok = true } }
+        if !ok { bad.push(keys[i].clone()) }
+    }
+    if !bad.is_empty() { fail Stop { why: "$what: unknown fields ${std.text.join(bad, ", ")}" } }
+}
+
+/// A field that holds text. Empty when it is missing.
+fn field(what: str, v: std.json.Value, key: str) -> str fails { Stop } {
+    let .Some(x) = v.get_view(key) else { return "" }
+    if x.is_null() { return "" }
+    let .Some(s) = x.as_str_view() else { fail Stop { why: "$what: $key must be text" } }
+    s.to_owned()
+}
+
+fn texts(what: str, v: std.json.Value) -> Vec<str> fails { Stop } {
+    let out: Vec<str> = []
+    if !v.is_array() { fail Stop { why: "$what must be a list of text" } }
+    for i in 0..v.len() {
+        let .Some(x) = v.at_view(i) else { break }
+        let .Some(s) = x.as_str_view() else { fail Stop { why: "$what must be a list of text" } }
+        out.push(s.to_owned())
+    }
+    out
+}
+
+fn list(what: str, v: std.json.Value, key: str) -> Vec<std.json.Value> fails { Stop } {
+    let out: Vec<std.json.Value> = []
+    let .Some(xs) = v.get_view(key) else { return out }
+    if xs.is_null() { return out }
+    if !xs.is_array() { fail Stop { why: "$what: $key must be a list" } }
+    for i in 0..xs.len() { if xs.at_view(i) is .Some(x) { out.push(x.to_owned()) } }
+    out
+}
+
+/// `path:12` or `path:12-30`.
+pub fn place(what: str, ref: str) -> Place fails { Stop } {
+    let wrong = Stop { why: "$what: write a place as path:first-last, got $ref" }
+    let cut = std.text.rfind(ref, ":") catch { _ => fail wrong }
+    if cut == 0 { fail wrong }
+    let tail = ref[cut + 1..ref.len()].clone()
+    let ends = std.text.split(tail, "-")
+    if ends.len() > 2 { fail wrong }
+    let first = std.text.parse_u64(ends[0]) catch { _ => fail wrong }
+    let last = std.text.parse_u64(ends[ends.len() - 1]) catch { _ => fail wrong }
+    if first == 0 || last < first || last == std.u64.MAX { fail wrong }
+    Place { path: ref[0..cut].clone(), run: Run { from: first, to: last + 1 } }
+}
+
+fn maybe_place(what: str, ref: str) -> Option<Place> fails { Stop } {
+    if ref.is_empty() { return .None }
+    .Some(place(what, ref)?)
+}
+
+fn places(what: str, v: std.json.Value, key: str) -> Vec<Place> fails { Stop } {
+    let out: Vec<Place> = []
+    let .Some(x) = v.get_view(key) else { return out }
+    if x.is_null() { return out }
+    if x.as_str_view() is .Some(s) {
+        out.push(place(what, s)?)
+        return out
+    }
+    for s in texts("$what: $key", x)? { out.push(place(what, s)?) }
+    out
+}
+
+fn read_move(v: std.json.Value) -> Move fails { Stop } {
+    check("a move", v, ["id", "title", "from", "to", "kind", "note", "tag", "label", "group"])?
+    let id = field("a move", v, "id")?
+    if id.is_empty() { fail Stop { why: "a move has no id: ${v.encode()}" } }
+    let what = "move $id"
+    let title = field(what, v, "title")?
+    if title.is_empty() { fail Stop { why: "$what has no title" } }
+    let from = places(what, v, "from")?
+    let to = places(what, v, "to")?
+    if from.is_empty() && to.is_empty() { fail Stop { why: "$what needs from, to or both" } }
+    if !from.is_empty() && !to.is_empty() && from.len() != to.len() {
+        fail Stop { why: "$what: from has ${from.len()} ranges and to has ${to.len()}, but they pair up in order" }
+    }
+    let apart = false
+    for p in from { if p.path != from[0].path { apart = true } }
+    for p in to { if p.path != to[0].path { apart = true } }
+    if apart { fail Stop { why: "$what spans more than one pair of files. Write one move per pair" } }
+    let name = field(what, v, "kind")?
+    let kind: Option<u64> = .None
+    for i in 0..6 { if KIND_NAMES[i] == name { kind = .Some(i) } }
+    if !name.is_empty() && kind == .None { fail Stop { why: "$what: unknown kind $name" } }
+    let label = field(what, v, "label")?
+    Move { id, label: if label.is_empty() { title } else { label }, kind, note: field(what, v, "note")?, from, to }
+}
+
+fn read_look(i: u64, v: std.json.Value) -> Entry fails { Stop } {
+    let what = "look ${i + 1}"
+    check(what, v, ["title", "short", "text", "show"])?
+    let show: Vec<Show> = []
+    for s in list(what, v, "show")? {
+        if s.as_str_view() is .Some(id) {
+            show.push(.Move { id: id.to_owned() })
+            continue
+        }
+        check(what, s, ["from", "to", "label"])?
+        let from = maybe_place(what, field(what, s, "from")?)?
+        let to = maybe_place(what, field(what, s, "to")?)?
+        if from is .None && to is .None { fail Stop { why: "$what: give from, to or both" } }
+        show.push(.Code { label: field(what, s, "label")?, from, to })
+    }
+    let title = field(what, v, "title")?
+    if title.is_empty() || show.is_empty() { fail Stop { why: "$what needs a title and something to show" } }
+    Entry { title, short: field(what, v, "short")?, text: field(what, v, "text")?, show }
+}
+
+fn read_kinds(v: std.json.Value, key: str) -> Vec<Kind> fails { Stop } {
+    let out: Vec<Kind> = []
+    let .Some(all) = v.get_view(key) else { return out }
+    let .Object { keys, values } = all else { fail Stop { why: "types.$key must be an object" } }
+    for i in 0..keys.len() {
+        let t: view std.json.Value = values[i]
+        let what = "type ${keys[i]}"
+        check(what, t, ["name", "kind", "does", "file", "rows"])?
+        let name = field(what, t, "name")?
+        if name.is_empty() { fail Stop { why: "$what needs a name" } }
+        let rows: Vec<Row> = []
+        for r in list(what, t, "rows")? {
+            let .Some(text) = r.as_str_view() else { fail Stop { why: "$what: write each row as name | note" } }
+            let cell = std.text.split(text.to_owned(), "|")
+            let at: Option<Place> = if cell.len() > 2 { maybe_place(what, cell[2].trim())? } else { .None }
+            rows.push(Row { name: cell[0].trim(), note: if cell.len() > 1 { cell[1].trim() } else { "" }, at })
+        }
+        out.push(Kind { id: keys[i].clone(), name, kind: field(what, t, "kind")?, does: field(what, t, "does")?, file: field(what, t, "file")?, rows })
+    }
+    out
+}
+
+fn read_types(v: std.json.Value) -> Kinds fails { Stop } {
+    check("types", v, ["old", "new", "links"])?
+    let ties: Vec<Tie> = []
+    for l in list("types", v, "links")? {
+        let t = texts("a types link", l)?
+        if t.len() < 3 { fail Stop { why: "write a types link as [old type, new type, members]" } }
+        ties.push(Tie { old: t[0].clone(), new: t[1].clone(), members: t[2].clone(), note: if t.len() > 3 { .Some(t[3].clone()) } else { .None } })
+    }
+    Kinds { old: read_kinds(v, "old")?, new: read_kinds(v, "new")?, ties }
+}
+
+/// Paths in a change file start from the folder it is in.
+fn from_folder(dir: str, path: str) -> str needs { std.sys.Env } {
+    if path == "~" || path.starts_with("~/") {
+        if std.sys.home_dir() is .Some(home) { return std.path.normalize("$home${path[1..path.len()]}") }
+    }
+    if std.path.is_abs(path) { return std.path.normalize(path) }
+    std.path.normalize(std.path.join(dir, path))
+}
+
+fn read_source(dir: str, v: std.json.Value) -> Source needs { std.sys.Env } fails { Stop } {
+    let .Some(s) = v.get_view("source") else { fail Stop { why: "the change file needs a source" } }
+    check("source", s, ["repo", "base", "head", "before", "after"])?
+    let before = field("source", s, "before")?
+    let after = field("source", s, "after")?
+    if !before.is_empty() && !after.is_empty() { return .Folders { before: from_folder(dir, before), after: from_folder(dir, after) } }
+    let repo = field("source", s, "repo")?
+    let base = field("source", s, "base")?
+    if repo.is_empty() || base.is_empty() { fail Stop { why: "source needs repo and base, or before and after" } }
+    let head = field("source", s, "head")?
+    .Commits { repo: from_folder(dir, repo), base, head: if head == "worktree" { "" } else { head } }
+}
+
+/// `dir` is the folder the change file is in.
+pub fn read_spec(text: str, dir: str) -> Spec needs { std.sys.Env } fails { Stop } {
+    let v = std.json.Value.parse(text) catch { e => fail Stop { why: "the change file is not JSON: $e" } }
+    check("change file", v, ["title", "link", "source", "ignore", "renames", "testPattern", "look", "moves", "types"])?
+    let title = field("change file", v, "title")?
+    if title.is_empty() { fail Stop { why: "the change file needs a title" } }
+    let link = "{}"
+    let link_text = ""
+    let link_url = ""
+    if v.get_view("link") is .Some(l) {
+        if !l.is_null() && !(l.is_object() && l.len() == 0) {
+            check("link", l, ["text", "url"])?
+            link = l.encode()
+            link_text = field("link", l, "text")?
+            link_url = field("link", l, "url")?
+            if !link_url.starts_with("https://") { fail Stop { why: "link.url must start with https://" } }
+        }
+    }
+    let renames: Vec<(str, str)> = []
+    for r in list("change file", v, "renames")? {
+        let two = texts("a rename", r)?
+        if two.len() != 2 { fail Stop { why: "write a rename as [old, new]" } }
+        renames.push((two[0].clone(), two[1].clone()))
+    }
+    let ignore = if v.get_view("ignore") is .Some(x) { texts("ignore", x)? } else { [] }
+    let looks: Vec<Entry> = []
+    for x in list("change file", v, "look")? { looks.push(read_look(looks.len(), x)?) }
+    if looks.len() > 4 { fail Stop { why: "look has ${looks.len()} entries. Use one for what to read first and at most three more" } }
+    let moves: Vec<Move> = []
+    for x in list("change file", v, "moves")? {
+        let m = read_move(x)?
+        for other in moves { if other.id == m.id { fail Stop { why: "two moves share the id ${m.id}" } } }
+        moves.push(move m)
+    }
+    let types: Option<Kinds> = .None
+    if v.get_view("types") is .Some(t) {
+        let kinds = read_types(t)?
+        if t.len() > 0 { types = .Some(move kinds) }
+    }
+    Spec { title, link, link_text, link_url, source: read_source(dir, v)?, ignore, renames, tests: field("change file", v, "testPattern")?, looks, moves, types }
+}

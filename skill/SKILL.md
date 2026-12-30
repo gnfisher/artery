@@ -9,7 +9,10 @@ Artery is a Mac window that shows where code went in a change. You fill it in, a
 
 Git supplies the code and every count. You supply the judgement: what moved, what it means and what to read first.
 
-Run the commands with `python3 <this folder>/artery.py`. Keep change files outside the repository; they are your notes.
+Run the commands with `<this folder>/Artery.app/Contents/MacOS/artery`, for example
+`<this folder>/Artery.app/Contents/MacOS/artery looking`. It needs an Apple silicon Mac with macOS 15 or later.
+
+Keep change files outside the repository; they are your notes.
 
 ## Make a view
 
@@ -55,8 +58,8 @@ When the window is open, reply with the main finding in a sentence or two. The w
 
 ## Where a window cannot go
 
-`build` also writes the view as one web page. Use it on another operating system, over a remote connection, or in an agent's
-side panel. It does not update by itself, and `looking` does not see it.
+`build` also writes the view as one web page. Use it over a remote connection or in an agent's side panel. It
+does not update by itself, and `looking` does not see it.
 
 ## Keep code private
 

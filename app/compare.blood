@@ -1,0 +1,138 @@
+/// SequenceMatcher without junk or popularity filtering.
+namespace artery.diff
+
+pub const EQUAL: u8 = 0u8
+pub const REPLACE: u8 = 1u8
+pub const DELETE: u8 = 2u8
+pub const INSERT: u8 = 3u8
+
+@derive(Copy, Eq)
+pub struct Op { tag: u8, a0: u64, a1: u64, b0: u64, b1: u64 }
+
+@derive(Copy)
+priv struct Search { a0: u64, a1: u64, b0: u64, b1: u64 }
+
+@derive(Copy)
+priv struct Match { a: u64, b: u64, size: u64 }
+
+priv fn longest(a: [u64], b: [u64], offsets: [u64], positions: [u64], mut runs: Vec<u64>, s: Search) -> Match {
+    let limit = std.num.min(s.a1 - s.a0, s.b1 - s.b0)
+    if std.slice.eq(a[s.a0..s.a0 + limit], b[s.b0..s.b0 + limit]) {
+        return Match { a: s.a0, b: s.b0, size: limit }
+    }
+    let best = Match { a: s.a0, b: s.b0, size: 0 }
+    for i in s.a0..s.a1 {
+        let id = a[i]
+        let js = positions[offsets[id]..offsets[id + 1]]
+        let start = if s.b0 == 0 { 0u64 } else { js.partition_point { j => j < s.b0 } }
+        for j in js[start..js.len()] {
+            if j >= s.b1 { break }
+            // Reuse a diagonal only if we visited its predecessor in this search.
+            let d = a.len() - i + j
+            let n = if i > s.a0 && j > s.b0 && a[i - 1] == b[j - 1] { runs[d] + 1 } else { 1u64 }
+            runs[d] = n
+            if n > best.size {
+                best = Match { a: i + 1 - n, b: j + 1 - n, size: n }
+                if n == limit { return best }
+            }
+        }
+    }
+    best
+}
+
+priv fn matching_blocks(a: [u64], b: [u64], count: u64) -> Vec<Match> {
+    let offsets = Vec.filled<u64>(count + 2, 0)
+    for id in b { offsets[id] += 1 }
+    for i in 1..offsets.len() { offsets[i] += offsets[i - 1] }
+    let positions = Vec.filled<u64>(b.len(), 0)
+    let j = b.len()
+    while j > 0 {
+        j -= 1
+        let id = b[j]
+        offsets[id] -= 1
+        positions[offsets[id]] = j
+    }
+
+    let runs = Vec.filled<u64>(a.len() + b.len(), 0)
+    let queue: Vec<Search> = [Search { a0: 0, a1: a.len(), b0: 0, b1: b.len() }]
+    let blocks: Vec<Match> = []
+    while true {
+        let s = queue.pop() ?? break
+        let m = longest(a, b, offsets, positions, mut runs, s)
+        if m.size == 0 { continue }
+        blocks.push(m)
+        if s.a0 < m.a && s.b0 < m.b {
+            queue.push(Search { a0: s.a0, a1: m.a, b0: s.b0, b1: m.b })
+        }
+        if m.a + m.size < s.a1 && m.b + m.size < s.b1 {
+            queue.push(Search { a0: m.a + m.size, a1: s.a1, b0: m.b + m.size, b1: s.b1 })
+        }
+    }
+    blocks
+}
+
+priv fn compare<T: Eq + std.Hash + std.Clone>(a: [T], b: [T]) -> Vec<Match> {
+    if a.is_empty() || b.is_empty() { return [] }
+    if std.slice.eq(a, b) { return [Match { a: 0, b: 0, size: a.len() }] }
+    let ids = Map.with_capacity<T, u64>(b.len())
+    let right = Vec.with_capacity<u64>(b.len())
+    for x in b {
+        if ids.lookup(x) is .Some(id) {
+            right.push(id)
+        } else {
+            let id = ids.len()
+            ids.insert(x.clone(), id)
+            right.push(id)
+        }
+    }
+    // All elements absent from b can share one id with an empty positions list.
+    let left = Vec.with_capacity<u64>(a.len())
+    for x in a { left.push(ids.lookup(x) ?? ids.len()) }
+    matching_blocks(left, right, ids.len())
+}
+
+pub fn opcodes(a: [str], b: [str]) -> Vec<Op> {
+    let blocks = compare(a, b)
+    blocks.sort_by_key { m => m.a }
+    blocks.push(Match { a: a.len(), b: b.len(), size: 0 })
+    let ops: Vec<Op> = []
+    let i: u64 = 0
+    let j: u64 = 0
+    for m in blocks {
+        if i < m.a || j < m.b {
+            let tag = if i == m.a { INSERT } else if j == m.b { DELETE } else { REPLACE }
+            ops.push(Op { tag, a0: i, a1: m.a, b0: j, b1: m.b })
+        }
+        if m.size == 0 { break }
+        i = m.a + m.size
+        j = m.b + m.size
+        if !ops.is_empty() && ops[ops.len() - 1].tag == EQUAL {
+            let last = ops.len() - 1
+            ops[last].a1 = i
+            ops[last].b1 = j
+        } else {
+            ops.push(Op { tag: EQUAL, a0: m.a, a1: i, b0: m.b, b1: j })
+        }
+    }
+    ops
+}
+
+priv fn similarity<T: Eq + std.Hash + std.Clone>(a: [T], b: [T]) -> f64 {
+    let total = a.len() + b.len()
+    if total == 0 { return 1.0 }
+    let n: u64 = 0
+    for m in compare(a, b) { n += m.size }
+    2.0 * n.to_f64() / total.to_f64()
+}
+
+priv fn codepoints(s: str) -> Vec<u64> {
+    let points = Vec.with_capacity<u64>(s.len())
+    for c in s.chars() { points.push(c.to_u64()) }
+    points
+}
+
+pub fn char_ratio(a: str, b: str) -> f64 {
+    let left = codepoints(a)
+    let right = codepoints(b)
+    similarity<u64>(left, right)
+}

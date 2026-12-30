@@ -1,0 +1,293 @@
+/// What agents run: start a change file, show it, make a page of it, and ask what the reader has open.
+namespace artery.diff
+
+const PATIENCE_NS: u64 = 8_000_000_000u64
+const TICK_MS: i64 = 100
+
+fn say(text: str) needs { std.sys.Stdio } fails { Stop } {
+    std.sys.Stdio.write_out("$text\n") catch { e => fail Stop { why: "could not print: $e" } }
+}
+
+fn home() -> str needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("ARTERY_HOME") is .Some(h) { return from_folder("", h) }
+    from_folder("", "~/.local/state/artery")
+}
+
+fn full_path(path: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Stop } {
+    let here = std.sys.Fs.resolve(".") catch { e => fail Stop { why: "no current folder: $e" } }
+    let full = from_folder(here, path)
+    std.sys.Fs.resolve(full) ?? full
+}
+
+fn ready(change: str) -> Page needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { Stop } {
+    let path = full_path(change)?
+    let bytes = std.sys.Fs.read(path) catch { e => fail Stop { why: "$change: $e" } }
+    let text = std.text.from_utf8(bytes) catch { _ => fail Stop { why: "$change is not text" } }
+    let dir = std.path.parent(path) ?? "/"
+    let spec = read_spec(text, dir)?
+    let scratch = std.path.join(std.sys.temp_dir(), "artery-${std.sys.Process.pid()}-${std.time.wall_ns()}")
+    std.sys.Fs.make_dir_all(scratch) catch { e => fail Stop { why: "could not make $scratch: $e" } }
+    defer { std.sys.Fs.remove_tree(scratch) ?? () }
+    make_page(spec, scratch)?
+}
+
+fn pad(n: u64, width: u64) -> str {
+    let s = ""
+    std.text.push_pad_start(mut s, "$n", width, std.text.Char(' '))
+    s
+}
+
+pub fn Page.summary(p: Page, name: str) -> str {
+    let sums: Vec<(str, u64)> = []
+    for t in p.things {
+        let k = sums.find_index { s => s.0 == KIND_NAMES[t.kind] }
+        if k is .Some(i) { sums[i].1 += t.removed + t.added } else { sums.push((KIND_NAMES[t.kind].clone(), t.removed + t.added)) }
+    }
+    sums.sort_by { a, b => b.1.cmp(a.1) }
+    let said: Vec<str> = []
+    for s in sums { if s.1 > 0 { said.push("${s.0} ${s.1}") } }
+    let out = "$name: ${p.removed} removed and ${p.added} added in ${p.files} files, all accounted for.\n  ${std.text.join(said, ", ")}"
+    let order: Vec<u64> = []
+    for i in 0..p.things.len() { if p.things[i].removed + p.things[i].added > 0 && p.things[i].kind != NAMES_KIND { order.push(i) } }
+    order.sort_by { a, b => (p.things[b].removed + p.things[b].added).cmp(p.things[a].removed + p.things[a].added) }
+    for i in order {
+        let t: view Thing = p.things[i]
+        out.push("\n  ")
+        std.text.push_pad_end(mut out, KIND_NAMES[t.kind], 7, std.text.Char(' '))
+        out.push("${pad(t.removed, 5)} -${pad(t.added, 5)} +  ${t.id}")
+        if t.left is .Some(s) { out.push("   $s") }
+    }
+    out
+}
+
+const NAMES_KIND: u64 = artery.NAMES
+
+/// One folder, and so one window, per pull request, or per change file when there is no link.
+pub fn folder_name(link: str, path: str) -> str {
+    let name = if link.is_empty() { path.clone() } else { link.clone() }
+    let tail = name.clone()
+    if name.contains("://") { tail = name[(std.text.rfind(name, "://") ?? 0) + 3..name.len()].clone() }
+    let short = ""
+    for c in std.text.ascii_lower_str(tail).chars() {
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { short.push_char(c) } else if !short.is_empty() && !short.ends_with("-") { short.push("-") }
+    }
+    if short.ends_with("-") { short = short[0..short.len() - 1].clone() }
+    if short.len() > 40 { short = short[short.len() - 40..short.len()].clone() }
+    if short.starts_with("-") { short = short[1..short.len()].clone() }
+    let hash = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(name).view_of()))[0..8].clone()
+    if short.is_empty() { hash } else { "$short-$hash" }
+}
+
+fn is_open(dir: str) -> bool needs { std.sys.Fs } {
+    let got = std.sys.Fs.try_lock_path(std.path.join(dir, "window")) ?? return false
+    let .Some(lock) = move got else { return true }
+    lock.release()
+    false
+}
+
+pub fn names(d: artery.Doc) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..d.looks.len() { out.push("look:$i") }
+    for g in d.groups { out.push(g.id.clone()) }
+    for i in d.items { out.push("i:${i.id}") }
+    let flows: Vec<str> = []
+    if d.types is .Some(t) {
+        for l in t.links { flows.push("t:${t.old[l.a].id}>${t.new[l.b].id}") }
+        for i in 0..t.new.len() { for j in 0..t.new[i].members.len() { if !t.links.any({ l => l.b == i && l.bm == j }) { flows.push("t:>${t.new[i].id}") } } }
+        for i in 0..t.old.len() { for j in 0..t.old[i].members.len() { if !t.links.any({ l => l.a == i && l.am == j }) { flows.push("t:${t.old[i].id}>") } } }
+    }
+    flows.sort()
+    flows.dedup()
+    for f in flows { out.push(f.clone()) }
+    out
+}
+
+/// The name to open, or an error that lists the closest ones.
+pub fn pick(d: artery.Doc, asked: str) -> str fails { Stop } {
+    if asked.is_empty() { return "" }
+    for i in d.items { if i.id == asked { return "i:$asked" } }
+    let known = names(d)
+    if known.contains(asked) { return asked.clone() }
+    let near: Vec<(f64, str)> = []
+    for k in known {
+        let r = char_ratio(k, asked)
+        if r >= 0.3 { near.push((r, k.clone())) }
+    }
+    near.sort_by { a, b => if a.0 > b.0 { std.Ordering.Less } else if a.0 < b.0 { std.Ordering.Greater } else { b.1.cmp(a.1) } }
+    let said: Vec<str> = []
+    if near.is_empty() { for k in known { if said.len() < 8 { said.push(k.clone()) } } } else { for n in near { if said.len() < 8 { said.push(n.1.clone()) } } }
+    fail Stop { why: "nothing here is called '$asked'. Close names: ${std.text.join(said, ", ")}" }
+}
+
+fn report(dir: str) -> Option<artery.Report> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(std.path.join(dir, "state.json")) ?? return .None
+    let r = std.json.decode<artery.Report>(text) ?? return .None
+    .Some(move r)
+}
+
+/// True once the window says it has taken this turn in.
+fn took(dir: str, turn: u64) -> bool needs { std.sys.Fs } { if report(dir) is .Some(r) { r.turn == turn } else { false } }
+
+fn launch(dir: str) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Stop } {
+    // The real path, not a link to it: macOS finds the name and icon from the folder the program is in.
+    let own = std.sys.Process.self_path() catch { e => fail Stop { why: "cannot find the artery program: $e" } }
+    let app = std.sys.Env.var_non_empty("ARTERY_APP") ?? (std.sys.Fs.resolve(own) ?? own)
+    let log = std.path.join(dir, "log")
+    std.sys.Fs.write_atomic(log, []) catch { e => fail Stop { why: "could not write $log: $e" } }
+    let cmd = std.sys.command(app)
+    cmd.args = ["window", dir.clone()]
+    let to = std.sys.Stream.File { path: log, append: true }
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: to.clone(), stderr: to, own_group: true, reset_sigpipe: true, detached: true }) catch { e => fail Stop { why: "could not start $app: $e" } }
+}
+
+fn wait_a_bit() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(TICK_MS)) }
+
+/// Starts a window and waits for it to take the change in. The window outlives this program.
+fn open_window(dir: str, turn: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { Stop } {
+    let child = launch(dir)?
+    let end = std.sys.Clock.now() + PATIENCE_NS
+    let done = false
+    let dead = false
+    loop {
+        dead = if (child.try_wait() ?? .None) is .Some(_) { true } else { false }
+        done = took(dir, turn)
+        if done || dead || std.sys.Clock.now() >= end { break }
+        wait_a_bit()
+    }
+    if dead {
+        let _ = child.close_exit() ?? .Unknown
+    } else {
+        let got = child.detach()
+        match move got {
+            .Ok(_) => {}
+            .Err(e) => {
+                let std.sys.IoDetachError { child: left, error: _ } = move e
+                let _ = left.close_exit() ?? .Unknown
+            }
+        }
+    }
+    if done { return }
+    let said = std.sys.Fs.read_text(std.path.join(dir, "log")) ?? ""
+    fail Stop { why: "the window did not take the change in: ${if said.trim().is_empty() { "it did not answer" } else { said.trim() }}" }
+}
+
+/// Writes a file only its owner can read, because it holds source code.
+fn write_private(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = std.sys.AtomicFile.create(path, 0o600)?
+    f.write_all(std.bytes.of_str(text).view_of()) catch { e => {
+        f.abort()
+        fail e
+    } }
+    f.commit()?
+}
+
+/// Puts a page in its window. True when that opened a new one.
+pub fn put_up(p: Page, dir: str, asked: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { Stop } {
+    let turn = std.time.wall_ns().to_u64()
+    let doc = p.doc("", turn)?
+    doc.open = pick(doc, asked)?
+    std.sys.Fs.make_dir_all(dir) catch { e => fail Stop { why: "could not make $dir: $e" } }
+    let lock = std.sys.Fs.lock_path(std.path.join(dir, "show")) catch { e => fail Stop { why: "could not lock $dir: $e" } }
+    defer lock.release()
+    write_private(std.path.join(dir, "view.json"), std.json.encode(doc)) catch { e => fail Stop { why: "could not write view.json: $e" } }
+    let end = std.sys.Clock.now() + PATIENCE_NS
+    while !took(dir, turn) {
+        if !is_open(dir) {
+            open_window(dir, turn)?
+            return true
+        }
+        if std.sys.Clock.now() >= end { fail Stop { why: "the window did not take the change in: it did not answer" } }
+        wait_a_bit()
+    }
+    false
+}
+
+pub fn show(change: str, asked: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let p = ready(change)?
+    say(p.summary(change))?
+    let dir = std.path.join(home(), folder_name(p.link_url, full_path(change)?))
+    let opened = put_up(p, dir, asked)?
+    say(if opened { "Opened a window: $dir" } else { "Updated the open window: $dir" })?
+}
+
+pub fn looking() -> str needs { std.sys.Fs, std.sys.Env } {
+    let top = home()
+    let all = std.sys.Fs.list(top) ?? []
+    let dirs: Vec<str> = []
+    for e in all { dirs.push(std.path.join(top, e.name)) }
+    dirs.sort()
+    let out: Vec<str> = []
+    for d in dirs {
+        let .Some(r) = report(d) else { continue }
+        if !is_open(d) { continue }
+        out.push(r.title.clone())
+        out.push("  looking at: ${if r.looking.is_empty() { "nothing yet" } else { r.looking }}${if r.name.is_empty() { "" } else { " (${r.name})" }}")
+        for p in r.places { out.push("    $p") }
+        out.push("  reviewed: ${r.read} of ${r.steps}")
+    }
+    if out.is_empty() { return "No window is open." }
+    std.text.join(out, "\n")
+}
+
+pub fn build(change: str, page: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { Stop } {
+    let p = ready(change)?
+    let html = p.html()?
+    let out = full_path(page)?
+    std.sys.Fs.make_dir_all(std.path.parent(out) ?? "/") catch { e => fail Stop { why: "could not write $page: $e" } }
+    write_private(out, html) catch { e => fail Stop { why: "could not write $page: $e" } }
+    say(p.summary(page))?
+}
+
+struct Begin { title: str, link: Option<(str, str)>, base: str, head: str }
+
+fn Repo.pull_request(r: Repo, url: str) -> Begin needs { std.sys.Process, std.sys.Env } fails { Stop } {
+    if !pattern("https://[^/\\s]+/[^/\\s]+/[^/\\s]+/pull/\\d+", "a link")?.matches(url) { fail Stop { why: "not a pull request link: $url" } }
+    let raw = run("gh", ["pr", "view", url.clone(), "--json", "number,title,baseRefOid,headRefOid"], [])?
+    let v = std.json.Value.parse(raw) catch { e => fail Stop { why: "gh did not print JSON: $e" } }
+    let onto = field("gh", v, "baseRefOid")?
+    let head = field("gh", v, "headRefOid")?
+    let _ = r.git(["fetch", "--quiet", "--no-tags", "${std.text.split(url, "/pull/")[0]}.git", onto.clone(), head.clone()])?
+    let number = std.text.split(url, "/pull/")[1].clone()
+    Begin { title: field("gh", v, "title")?, link: .Some(("#$number", url.clone())), base: r.ask(["merge-base", onto, head.clone()])?, head }
+}
+
+fn Repo.local(r: Repo, what: str) -> Begin needs { std.sys.Process, std.sys.Env } fails { Stop } {
+    let ends = std.text.splitn(what, "..", 2)
+    if ends.len() == 1 { return Begin { title: "Changes since $what", link: .None, base: r.ask(["merge-base", r.commit(what)?, r.commit("HEAD")?])?, head: "" } }
+    if ends[1].starts_with(".") { fail Stop { why: "write a range with two dots, such as main..topic" } }
+    let head = r.commit(if ends[1].is_empty() { "HEAD" } else { ends[1] })?
+    Begin { title: r.ask(["log", "-1", "--format=%s", head.clone()])?, link: .None, base: r.ask(["merge-base", r.commit(if ends[0].is_empty() { "HEAD" } else { ends[0] })?, head.clone()])?, head }
+}
+
+/// `what` is a pull request link, a range such as main..topic, or one commit or branch to compare the working tree with.
+pub fn start(what: str, change: str, repo: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let out = full_path(change)?
+    if std.sys.Fs.exists(out) ?? false { fail Stop { why: "$change already exists" } }
+    let r = Repo { path: full_path(repo)? }
+    let b = if what.contains("://") { r.pull_request(what)? } else { r.local(what)? }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("title", b.title)
+    if b.link is .Some(l) {
+        w.key("link")
+        w.begin_object()
+        w.field_str("text", l.0)
+        w.field_str("url", l.1)
+        w.end_object()
+    }
+    w.key("source")
+    w.begin_object()
+    w.field_str("repo", r.path)
+    w.field_str("base", b.base)
+    if !b.head.is_empty() { w.field_str("head", b.head) }
+    w.end_object()
+    for k in ["look", "moves"] {
+        w.key(k)
+        w.begin_array()
+        w.end_array()
+    }
+    w.end_object()
+    let text = std.json.format_pretty_with(w.finish(), .{ indent: 2 }) catch { e => fail Stop { why: "could not write $change: $e" } }
+    std.sys.Fs.write_atomic(out, std.bytes.of_str("${text.trim()}\n").view_of()) catch { e => fail Stop { why: "could not write $change: $e" } }
+    say("Wrote $change. Add moves and look, then show it.")?
+}

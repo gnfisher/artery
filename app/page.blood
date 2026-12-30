@@ -1,0 +1,300 @@
+/// Everything one change file says about a change, ready for the window or a web page.
+namespace artery.diff
+
+pub struct Bunch { id: str, old: str, new: str, things: Vec<u64>, removed: u64, added: u64, tests: bool, moved: bool, quiet: bool }
+
+pub struct View { title: str, short: str, text: str, things: Vec<u64>, lit: Vec<u64> }
+
+pub struct Joint { a: u64, am: u64, b: u64, bm: u64, kind: u64, things: Vec<u64> }
+
+pub struct Remark { a: str, b: str, text: str }
+
+pub struct Shapes { old: Vec<Kind>, new: Vec<Kind>, old_owner: Vec<Vec<Option<u64>>>, new_owner: Vec<Vec<Option<u64>>>, joints: Vec<Joint>, remarks: Vec<Remark> }
+
+pub struct Page {
+    title: str
+    link: str
+    link_text: str
+    link_url: str
+    web: str
+    base: str
+    head: str
+    removed: u64
+    added: u64
+    files: u64
+    things: Vec<Thing>
+    bunches: Vec<Bunch>
+    empty: Vec<str>
+    views: Vec<View>
+    shapes: Option<Shapes>
+}
+
+fn once(mut xs: Vec<u64>, x: u64) { if !xs.contains(x) { xs.push(x) } }
+
+/// Things gathered by the pair of files they join, biggest first.
+fn Change.bunches(c: Change) -> Vec<Bunch> {
+    let out: Vec<Bunch> = []
+    let at = std.Map.new<str, u64>()
+    for i in 0..c.things.len() {
+        let t: view Thing = c.things[i]
+        let id = "f:${t.old}>${t.new}"
+        let k = at.lookup(id) ?? out.len()
+        if k == out.len() {
+            at.insert(id.clone(), k)
+            out.push(Bunch { id, old: t.old.clone(), new: t.new.clone(), things: [], removed: 0u64, added: 0u64, tests: regex.is_match(c.tests, if t.new.is_empty() { t.old } else { t.new }), moved: false, quiet: true })
+        }
+        out[k].things.push(i)
+        out[k].removed += t.removed
+        out[k].added += t.added
+        if !t.id.starts_with("edit:") && !t.id.starts_with("new:") && !t.id.starts_with("gone:") { out[k].moved = true }
+        if t.kind != artery.NAMES { out[k].quiet = false }
+    }
+    out.sort_by { a, b => (b.removed + b.added).cmp(a.removed + a.added) }
+    out
+}
+
+fn Change.view_of(mut c: Change, i: u64, e: Entry) -> View needs { std.sys.Process, std.sys.Env } fails { Stop } {
+    let what = "look ${i + 1}"
+    let things: Vec<u64> = []
+    let lit: Vec<u64> = []
+    for j in 0..e.show.len() {
+        match e.show[j] {
+            .Move { id } => {
+                let k = c.things.find_index { t => t.id == id } ?? fail Stop { why: "$what: no move called $id" }
+                things.push(k)
+                once(mut lit, k)
+            }
+            .Code { label, from, to } => {
+                let old = ""
+                let was = NONE
+                let new = ""
+                let now = NONE
+                if from is .Some(p) {
+                    c.load(.Old, p.path)?
+                    c.check_place(what, .Old, p)?
+                    old = p.path.clone()
+                    was = p.run
+                    for n in was.from..was.to { if c.owner(.Old, old, n) is .Some(k) { once(mut lit, k) } }
+                }
+                if to is .Some(p) {
+                    c.load(.New, p.path)?
+                    c.check_place(what, .New, p)?
+                    new = p.path.clone()
+                    now = p.run
+                    for n in now.from..now.to { if c.owner(.New, new, n) is .Some(k) { once(mut lit, k) } }
+                }
+                let panel = c.panel(old, was, new, now)
+                let some = false
+                let all = true
+                for side in 0..2 {
+                    let code: view Option<Code> = if side == 0 { panel.old } else { panel.new }
+                    let .Some(x) = code else { continue }
+                    for r in x.rows { if !row_blank(r) { if r.state == SAME { all = false } else { some = true } } }
+                }
+                let kind = if !some { artery.STAYS } else if !all || (!was.is_empty() && !now.is_empty()) { artery.EDIT } else if was.is_empty() { artery.NEW } else { artery.GONE }
+                things.push(c.things.len())
+                c.things.push(Thing { id: "look:$i:$j", label: label.clone(), kind, note: "", removed: 0u64, added: 0u64, old: "", new: "", panels: [move panel], quiet: [], left: .None })
+            }
+        }
+    }
+    View { title: e.title.clone(), short: e.short.clone(), text: e.text.clone(), things, lit }
+}
+
+fn last_name(s: str) -> str {
+    let parts = std.text.split(s, ".")
+    parts[parts.len() - 1].clone()
+}
+
+/// Where a field or method is declared, so clicking it can show the code.
+fn Change.find_row(c: Change, end: End, t: Kind, label: str) -> Place fails { Stop } {
+    let lines = c.lines(end, t.file)
+    let start = ""
+    for ch in label.chars() {
+        if !is_word(ch) && ch != '.' { break }
+        start.push_char(ch)
+    }
+    while start.ends_with(".") { start = start[0..start.len() - 1].clone() }
+    let name = literal(last_name(start))
+    if name.is_empty() { fail Stop { why: "type ${t.name}: a row must start with a name, got $label" } }
+    let owner = literal(last_name(t.name))
+    let method = pattern("\\bfunc\\s*\\([^)]*\\b$owner\\b[^)]*\\)\\s*$name\\b", "a method name")?
+    let found: Option<u64> = .None
+    for i in 0..lines.len() {
+        if regex.is_match(method, lines[i]) {
+            found = .Some(i)
+            break
+        }
+    }
+    if found == .None {
+        let declared = pattern("\\b(type|class|interface|struct|enum|trait|record)\\s+$owner\\b", "a type name")?
+        let word = pattern("\\b$name\\b", "a member name")?
+        let from = 0u64
+        for i in 0..lines.len() {
+            if regex.is_match(declared, lines[i]) {
+                from = i + 1
+                break
+            }
+        }
+        for i in from..lines.len() {
+            if regex.is_match(word, lines[i]) && !is_comment(lines[i]) {
+                found = .Some(i)
+                break
+            }
+        }
+    }
+    let .Some(i) = found else { fail Stop { why: "cannot find $label of ${t.name} in ${t.file}. Add its place as \"label | note | path:line\"" } }
+    Place { path: t.file.clone(), run: Run { from: i + 1, to: i + 2 } }
+}
+
+fn Change.place_rows(mut c: Change, end: End, kinds: [Kind]) -> Vec<Kind> needs { std.sys.Process, std.sys.Env } fails { Stop } {
+    let out: Vec<Kind> = []
+    let side = if end == .Old { "old" } else { "new" }
+    for t in kinds {
+        let rows: Vec<Row> = []
+        for r in t.rows {
+            let at: Place = match r.at {
+                .Some(p) => p.clone()
+                .None => {
+                    if t.file.is_empty() { fail Stop { why: "type ${t.name} needs a file" } }
+                    c.load(end, t.file) catch { _ => fail Stop { why: "type ${t.name}: no $side file ${t.file}" } }
+                    c.find_row(end, t, r.name)?
+                }
+            }
+            c.load(end, at.path) catch { _ => fail Stop { why: "type ${t.name}: no $side file ${at.path}" } }
+            c.check_place("type ${t.name}", end, at)?
+            rows.push(Row { name: r.name.clone(), note: r.note.clone(), at: .Some(move at) })
+        }
+        out.push(Kind { id: t.id.clone(), name: t.name.clone(), kind: t.kind.clone(), does: t.does.clone(), file: t.file.clone(), rows })
+    }
+    out
+}
+
+fn Change.row_owners(c: Change, end: End, kinds: [Kind]) -> Vec<Vec<Option<u64>>> {
+    let out: Vec<Vec<Option<u64>>> = []
+    for t in kinds {
+        let of: Vec<Option<u64>> = []
+        for r in t.rows { of.push(if r.at is .Some(p) { c.owner(end, p.path, p.run.from) } else { .None }) }
+        out.push(move of)
+    }
+    out
+}
+
+fn kind_at(kinds: [Kind], side: str, id: str) -> u64 fails { Stop } {
+    for i in 0..kinds.len() { if kinds[i].id == id { return i } }
+    fail Stop { why: "types.links names $id, which is not in types.$side" }
+}
+
+fn row_at(t: Kind, side: str, name: str) -> u64 fails { Stop } {
+    for i in 0..t.rows.len() { if t.rows[i].name == name { return i } }
+    fail Stop { why: "types.links: $side type ${t.id} has no member $name" }
+}
+
+fn Change.row_text(c: Change, end: End, r: Row) -> str {
+    let .Some(p) = r.at else { return "" }
+    c.rules.norm(c.lines(end, p.path)[p.run.from - 1])
+}
+
+fn Change.shapes(mut c: Change, spec: Kinds) -> Shapes needs { std.sys.Process, std.sys.Env } fails { Stop } {
+    let old = c.place_rows(.Old, spec.old)?
+    let new = c.place_rows(.New, spec.new)?
+    let old_owner = c.row_owners(.Old, old)
+    let new_owner = c.row_owners(.New, new)
+    let joints: Vec<Joint> = []
+    let remarks: Vec<Remark> = []
+    for l in spec.ties {
+        if l.note is .Some(text) {
+            let at = remarks.find_index { r => r.a == l.old && r.b == l.new }
+            match at {
+                .Some(i) => remarks[i].text = text.clone()
+                .None => remarks.push(Remark { a: l.old.clone(), b: l.new.clone(), text: text.clone() })
+            }
+        }
+        for pair in std.text.split(l.members, ";") {
+            let x = pair.trim()
+            let y = x.clone()
+            if pair.contains("=") {
+                let p = std.text.splitn(pair, "=", 2)
+                x = p[0].trim()
+                y = p[1].trim()
+                if y.is_empty() { y = x.clone() }
+            }
+            let a = kind_at(old, "old", l.old)?
+            let am = row_at(old[a], "old", x)?
+            let b = kind_at(new, "new", l.new)?
+            let bm = row_at(new[b], "new", y)?
+            let things: Vec<u64> = []
+            if new_owner[b][bm] is .Some(k) { once(mut things, k) }
+            if old_owner[a][am] is .Some(k) { once(mut things, k) }
+            let kind = artery.MOVED
+            if x.contains("(") && !things.is_empty() {
+                let k = c.things[things[0]].kind
+                kind = if k == artery.NAMES || k == artery.EDIT { artery.MOVED } else { k }
+            } else if c.row_text(.Old, old[a].rows[am]) != c.row_text(.New, new[b].rows[bm]) { kind = artery.LIGHT }
+            joints.push(Joint { a, am, b, bm, kind, things })
+        }
+    }
+    Shapes { old, new, old_owner, new_owner, joints, remarks }
+}
+
+/// `https://host/owner/repo` when the link is a pull request.
+fn web_of(url: str) -> str fails { Stop } {
+    let m = pattern("^(https://[^/]+/[^/]+/[^/]+)/pull/\\d+", "a link")?
+    let .Some(c) = m.captures(url) else { return "" }
+    (c.text(url, 1) ?? "").clone()
+}
+
+/// Reads the change and works everything out. `scratch` is a folder this may write to.
+pub fn make_page(spec: Spec, scratch: str) -> Page needs { std.sys.Process, std.sys.Env } fails { Stop } {
+    let web = web_of(spec.link_url)?
+    let opened = spec.source.open(scratch)?
+    let diff = opened.diff()?
+    let tests = pattern(if spec.tests.is_empty() { "(_test\\.|\\.test\\.|\\.spec\\.|(^|/)(tests?|__tests__|testdata)/)" } else { spec.tests }, "testPattern")?
+    let c = Change {
+        rules: Rules.new(spec.ignore, spec.renames)?
+        tests
+        parts: []
+        things: []
+        rest: Vec.filled<Option<u64>>(diff.files.len(), .None)
+        old_files: std.Map.new()
+        new_files: std.Map.new()
+        texts: [Text { lines: [] }]
+        old_texts: std.Map.new()
+        new_texts: std.Map.new()
+        opened
+        diff
+    }
+    let empty: Vec<str> = []
+    for i in 0..c.diff.files.len() {
+        let old = c.diff.files[i].old.clone()
+        let new = c.diff.files[i].new.clone()
+        if c.diff.files[i].hunks.is_empty() { empty.push(if new.is_empty() { old.clone() } else { new.clone() }) } else {
+            if !old.is_empty() { c.load(.Old, old)? }
+            if !new.is_empty() { c.load(.New, new)? }
+        }
+        if !old.is_empty() { c.old_files.insert(old, i) }
+        if !new.is_empty() { c.new_files.insert(new, i) }
+    }
+    c.gather(spec.moves)?
+    let bunches = c.bunches()
+    let views: Vec<View> = []
+    for i in 0..spec.looks.len() { views.push(c.view_of(i, spec.looks[i])?) }
+    let shapes: Option<Shapes> = if spec.types is .Some(t) { .Some(c.shapes(t)?) } else { .None }
+    let local = if spec.source is .Folders { .. } { true } else { false }
+    Page {
+        title: spec.title.clone()
+        link: spec.link.clone()
+        link_text: spec.link_text.clone()
+        link_url: spec.link_url.clone()
+        web
+        base: if local { "" } else { c.opened.base.clone() }
+        head: if local { "" } else { c.opened.head.clone() }
+        removed: c.diff.removed
+        added: c.diff.added
+        files: c.diff.files.len()
+        things: std.mem.replace(mut c.things, [])
+        bunches
+        empty
+        views
+        shapes
+    }
+}

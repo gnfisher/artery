@@ -1,0 +1,172 @@
+/// Compares lines of code.
+namespace artery.diff
+
+// How a line differs, in the order `artery.Line.state` uses.
+pub const SAME: u64 = 0u64
+pub const REMOVED: u64 = 1u64
+pub const ADDED: u64 = 2u64
+pub const CHANGED: u64 = 3u64
+pub const RENAMED: u64 = 4u64
+
+pub fn is_blank(s: str) -> bool { s.trim_view().is_empty() }
+
+fn is_comment(s: str) -> bool {
+    let t = s.trim_start_view()
+    if t.starts_with("//") || t.starts_with("/*") || t.starts_with("*/") { return true }
+    if t.starts_with("#") { return !t.starts_with("#include") && !t.starts_with("#[") }
+    for mark in ["*", "--"] {
+        if t.starts_with(mark) && t.len() > mark.len() {
+            return std.text.is_whitespace(std.text.decode_char(t, mark.len()).c)
+        }
+    }
+    false
+}
+
+fn is_word(c: std.text.Char) -> bool { c == '_' || std.text.is_alphanumeric(c) }
+
+/// Words, stretches of space, and single other characters.
+pub fn tokens(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = 0u64
+    while at < s.len() {
+        let first = std.text.decode_char(s, at)
+        let end = at + first.len
+        let word = is_word(first.c)
+        let space = std.text.is_whitespace(first.c)
+        while (word || space) && end < s.len() {
+            let next = std.text.decode_char(s, end)
+            if if word { !is_word(next.c) } else { !std.text.is_whitespace(next.c) } { break }
+            end += next.len
+        }
+        out.push(s[at..end].clone())
+        at = end
+    }
+    out
+}
+
+pub fn pattern(text: str, what: str) -> regex.Matcher fails { Stop } {
+    regex.Matcher.compile(text, regex.CompileOptions { ucp: true }) catch { r => fail Stop { why: "$what is not a pattern Artery can use: ${r.why}" } }
+}
+
+/// The text with every character that means something in a pattern taken literally.
+pub fn literal(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c.to_u64() < 128 && !is_word(c) { out.push("\\") }
+        std.text.push_char(mut out, c)
+    }
+    out
+}
+
+/// What counts as the same code: package names in `ignore` are dropped, renames applied, spacing ignored.
+pub struct Rules { drop: Option<regex.Matcher>, names: std.Map<str, str>, imports: regex.Matcher }
+
+pub fn Rules.new(ignore: [str], names: [(str, str)]) -> Rules fails { Stop } {
+    let any: Vec<str> = []
+    for x in ignore { any.push(literal(x)) }
+    let drop: Option<regex.Matcher> = if any.is_empty() { .None } else { .Some(pattern("\\b(?:${std.text.join(any, "|")})\\.", "ignore")?) }
+    let map = std.Map.new<str, str>()
+    for n in names { let _ = map.insert(n.0.clone(), n.1.clone()) }
+    let imports = pattern(r#"^\s*(import\b|package\s|from\s+\S+\s+import\b|#include\b|using\s|use\s+[\w:]+|((\w+|\.)\s+)?"[\w./@-]+"\s*$|\)\s*$)"#, "the import rule")?
+    Rules { drop, names: map, imports }
+}
+
+fn Rules.name(r: Rules, token: str) -> str {
+    if r.names.get_view_str(token) is .Some(n) { return n.to_owned() }
+    token.clone()
+}
+
+pub fn Rules.norm(r: Rules, line: str) -> str {
+    let kept = ""
+    let from = 0u64
+    if r.drop is .Some(m) && line.contains(".") {
+        for c in m.captures_all(line) {
+            let .Some(hit) = c.get(0) else { continue }
+            kept.push(line[from..hit.lo])
+            from = hit.hi
+        }
+    }
+    kept.push(line[from..line.len()])
+    let out = ""
+    for t in tokens(kept) { if !is_blank(t) { out.push(r.name(t)) } }
+    out
+}
+
+/// Blank lines, imports and comments, which are never worth pointing at.
+pub fn Rules.is_trivial(r: Rules, line: str) -> bool { is_blank(line) || is_comment(line) || regex.is_match(r.imports, line) }
+
+@derive(Copy, Eq)
+pub struct Twin { a: u64, b: u64 }
+
+/// Which line on the left is which line on the right, by index.
+pub fn Rules.align(r: Rules, a: [str], b: [str]) -> Vec<Twin> {
+    let na: Vec<str> = []
+    let nb: Vec<str> = []
+    for t in a { na.push(r.norm(t)) }
+    for t in b { nb.push(r.norm(t)) }
+    let out: Vec<Twin> = []
+    for op in opcodes(na, nb) {
+        if op.tag == EQUAL {
+            for k in 0..op.a1 - op.a0 { out.push(Twin { a: op.a0 + k, b: op.b0 + k }) }
+            continue
+        }
+        // Too big to compare every pair.
+        if (op.a1 - op.a0) * (op.b1 - op.b0) > 40000 { continue }
+        let from = op.b0
+        for i in op.a0..op.a1 {
+            if std.text.char_count(na[i]) < 3 { continue }
+            let best = 0.6
+            let found: Option<u64> = .None
+            for q in from..op.b1 {
+                if std.text.char_count(nb[q]) < 3 { continue }
+                let score = char_ratio(na[i], nb[q])
+                if score > best {
+                    best = score
+                    found = .Some(q)
+                }
+            }
+            if found is .Some(q) {
+                out.push(Twin { a: i, b: q })
+                from = q + 1
+            }
+        }
+    }
+    out.sort_by_key { m => m.a }
+    out
+}
+
+pub struct Marked { state: u64, old: Vec<artery.Piece>, new: Vec<artery.Piece> }
+
+fn plain_piece(text: str) -> Vec<artery.Piece> { [artery.Piece { hot: false, text: text.clone() }] }
+
+/// Space in front of changed text is not part of the change.
+fn push_piece(mut out: Vec<artery.Piece>, hot: bool, words: [str]) {
+    let text = ""
+    for w in words { text.push(w) }
+    let lead = if hot { text.len() - text.trim_start_view().len() } else { 0u64 }
+    if lead > 0 { out.push(artery.Piece { hot: false, text: text[0..lead].clone() }) }
+    if lead < text.len() { out.push(artery.Piece { hot, text: text[lead..text.len()].clone() }) }
+}
+
+/// How a line changed, with each side split at what changed.
+pub fn Rules.mark(r: Rules, a: str, b: str) -> Marked {
+    if a == b { return Marked { state: SAME, old: plain_piece(a), new: plain_piece(b) } }
+    let ta = tokens(a)
+    let tb = tokens(b)
+    let renamed = r.norm(a) == r.norm(b)
+    let ops = if renamed { opcodes(ta, tb) } else {
+        // In an edited line, a rename is not the edit.
+        let ka: Vec<str> = []
+        let kb: Vec<str> = []
+        for t in ta { ka.push(r.name(t)) }
+        for t in tb { kb.push(r.name(t)) }
+        opcodes(ka, kb)
+    }
+    let old: Vec<artery.Piece> = []
+    let new: Vec<artery.Piece> = []
+    for op in ops {
+        push_piece(mut old, op.tag != EQUAL, ta[op.a0..op.a1])
+        push_piece(mut new, op.tag != EQUAL, tb[op.b0..op.b1])
+    }
+    Marked { state: if renamed { RENAMED } else { CHANGED }, old, new }
+}

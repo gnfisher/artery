@@ -1,0 +1,153 @@
+/// Turns a page into what the window reads.
+namespace artery.diff
+
+const TAB: u64 = 3u64
+
+fn push_word(mut out: Vec<artery.Word>, text: str, look: u64, gap: bool) { out.push(artery.Word { text: text.clone(), look, gap }) }
+
+/// Splits text into words, so the window can wrap it. Code is in backticks and strong text in double stars.
+pub fn words(text: str) -> Vec<artery.Word> fails { Stop } {
+    let marks = pattern("`[^`]+`|\\*\\*[^*]+\\*\\*|\\n|\\s+", "words")?
+    let out: Vec<artery.Word> = []
+    let gap = false
+    let at = 0u64
+    while at < text.len() {
+        let hit = regex.find_at(marks, text, at)
+        let (from, to) = if hit is .Some(m) { (m.lo, m.hi) } else { (text.len(), text.len()) }
+        if from > at {
+            push_word(mut out, text[at..from].clone(), 0, gap)
+            gap = false
+        }
+        at = to
+        if from == to { break }
+        let part = text[from..to].clone()
+        if part == "\n" {
+            push_word(mut out, "", 3, false)
+            gap = false
+            continue
+        }
+        let code = part.starts_with("`")
+        if !code && !part.starts_with("*") {
+            gap = true
+            continue
+        }
+        let edge = if code { 1u64 } else { 2u64 }
+        let word = ""
+        for c in part[edge..part.len() - edge].chars() {
+            if !std.text.is_whitespace(c) {
+                word.push_char(c)
+                continue
+            }
+            if !word.is_empty() { push_word(mut out, word, if code { 1 } else { 2 }, gap) }
+            if !word.is_empty() { gap = true }
+            word = ""
+        }
+        if !word.is_empty() { push_word(mut out, word, if code { 1 } else { 2 }, gap) }
+        gap = false
+    }
+    out
+}
+
+fn line_of(r: Row2) -> artery.Line {
+    let pieces: Vec<artery.Piece> = []
+    let all = ""
+    let col = 0u64
+    for p in r.pieces {
+        let s = ""
+        for c in p.text.chars() {
+            if c != '\t' {
+                s.push_char(c)
+                col += 1
+                continue
+            }
+            let n = TAB - col % TAB
+            for _ in 0..n { s.push(" ") }
+            col += n
+        }
+        all.push(p.text)
+        if !s.is_empty() { pieces.push(artery.Piece { hot: p.hot, text: s }) }
+    }
+    let t = std.text.trim_start(all)
+    artery.Line { n: r.n, state: r.state, soft: t.starts_with("//") || t.starts_with("#") || t.starts_with("/*") || t.starts_with("* "), pieces }
+}
+
+fn Page.side(p: Page, code: Option<Code>, commit: str) -> Option<artery.Side> {
+    let .Some(c) = code else { return .None }
+    let lines: Vec<artery.Line> = []
+    for r in c.rows { lines.push(line_of(r)) }
+    let url = ""
+    if !p.web.is_empty() && !commit.is_empty() {
+        url = "${p.web}/blob/$commit/"
+        std.enc.push_percent(mut url, c.path, .Path)
+        url.push("?plain=1#L${c.rows[0].n}-L${c.rows[c.rows.len() - 1].n}")
+    }
+    .Some(artery.Side { path: c.path.clone(), url, lines })
+}
+
+fn Page.blocks(p: Page, panels: [Panel], mut serial: u64) -> Vec<artery.Block> {
+    let out: Vec<artery.Block> = []
+    for x in panels {
+        serial += 1
+        out.push(artery.Block { id: serial, old: p.side(x.old, p.base), new: p.side(x.new, p.head), folds: x.folds.clone() })
+    }
+    out
+}
+
+fn types_of(kinds: [Kind], owners: [Vec<Option<u64>>]) -> Vec<artery.Type> fails { Stop } {
+    let out: Vec<artery.Type> = []
+    for i in 0..kinds.len() {
+        let members: Vec<artery.Member> = []
+        for j in 0..kinds[i].rows.len() {
+            members.push(artery.Member { name: kinds[i].rows[j].name.clone(), note: std.text.replace(kinds[i].rows[j].note, "`", ""), item: owners[i][j] })
+        }
+        out.push(artery.Type { id: kinds[i].id.clone(), name: kinds[i].name.clone(), kind: kinds[i].kind.clone(), does: words(kinds[i].does)?, members })
+    }
+    out
+}
+
+fn spot(kinds: [Kind], id: str) -> Option<u64> {
+    for i in 0..kinds.len() { if kinds[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Page.doc(p: Page, open: str, turn: u64) -> artery.Doc fails { Stop } {
+    let serial = 0u64
+    let items: Vec<artery.Item> = []
+    for t in p.things {
+        let blocks = p.blocks(t.panels, mut serial)
+        let quiet = p.blocks(t.quiet, mut serial)
+        items.push(artery.Item { id: t.id.clone(), label: t.label.clone(), kind: t.kind, note: words(t.note)?, old: t.removed, new: t.added, blocks, quiet })
+    }
+    let groups: Vec<artery.Group> = []
+    for b in p.bunches {
+        groups.push(artery.Group { id: b.id.clone(), old: b.old.clone(), new: b.new.clone(), items: b.things.clone(), removed: b.removed, added: b.added, tests: b.tests, moved: b.moved, quiet: b.quiet, sig: p.sig(b.id, "", b.things) })
+    }
+    let looks: Vec<artery.Look> = []
+    for v in p.views {
+        looks.push(artery.Look { title: v.title.clone(), short: words(v.short)?, text: words(v.text)?, items: v.things.clone(), lit: v.lit.clone(), sig: p.sig(v.title, v.text, v.things) })
+    }
+    let types: Option<artery.Types> = .None
+    if p.shapes is .Some(s) {
+        let links: Vec<artery.Link> = []
+        for j in s.joints { links.push(artery.Link { a: j.a, am: j.am, b: j.b, bm: j.bm, kind: j.kind, items: j.things.clone() }) }
+        let notes: Vec<artery.Note> = []
+        for r in s.remarks { notes.push(artery.Note { a: spot(s.old, r.a), b: spot(s.new, r.b), text: words(r.text)? }) }
+        types = .Some(artery.Types { old: types_of(s.old, s.old_owner)?, new: types_of(s.new, s.new_owner)?, links, notes })
+    }
+    artery.Doc {
+        version: 1u64
+        title: p.title.clone()
+        url: p.link_url.clone()
+        link: p.link_text.clone()
+        removed: p.removed
+        added: p.added
+        files: p.files
+        items
+        groups
+        looks
+        types
+        empty: p.empty.clone()
+        open: open.clone()
+        turn
+    }
+}

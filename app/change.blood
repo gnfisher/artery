@@ -1,0 +1,407 @@
+/// Works out which lines moved, which were edited, and who owns each one.
+namespace artery.diff
+
+/// Hide this many matching lines in a row, but keep a few at each end.
+const FOLD: u64 = 10u64
+const EDGE: u64 = 3u64
+/// Unchanged lines shown around an edit.
+const CONTEXT: u64 = 2u64
+/// Edits this close together are shown as one.
+const NEAR: u64 = 6u64
+
+@derive(Copy, Eq)
+pub enum End { Old, New }
+
+pub struct Row2 { n: u64, state: u64, pieces: Vec<artery.Piece> }
+
+pub struct Code { path: str, rows: Vec<Row2> }
+
+/// Code on one or both sides. `same` counts the lines that match apart from names.
+pub struct Panel { old: Option<Code>, new: Option<Code>, folds: Vec<artery.Fold>, same: u64 }
+
+/// One pair of ranges in a move. An empty path means there is nothing on that side.
+pub struct Part { item: u64, old: str, was: Run, new: str, now: Run }
+
+/// Some lines of the change that belong together. `left` says where they are, for lines no move covers.
+pub struct Thing { id: str, label: str, kind: u64, note: str, removed: u64, added: u64, old: str, new: str, panels: Vec<Panel>, quiet: Vec<Panel>, left: Option<str> }
+
+struct Text { lines: Vec<str> }
+
+pub struct Change {
+    opened: Opened
+    diff: Diff
+    rules: Rules
+    tests: regex.Matcher
+    parts: Vec<Part>
+    things: Vec<Thing>
+    // The thing holding the lines of each file that no move covers.
+    rest: Vec<Option<u64>>
+    old_files: std.Map<str, u64>
+    new_files: std.Map<str, u64>
+    texts: Vec<Text>
+    old_texts: std.Map<str, u64>
+    new_texts: std.Map<str, u64>
+}
+
+fn found(m: std.Map<str, u64>, key: str) -> Option<u64> {
+    m.lookup(key)
+}
+
+fn Change.file_at(c: Change, end: End, path: str) -> Option<u64> { found(if end == .Old { c.old_files } else { c.new_files }, path) }
+
+/// Reads a file of either commit so `lines` can return it.
+fn Change.load(mut c: Change, end: End, path: str) needs { std.sys.Process, std.sys.Env } fails { Stop } {
+    let known = found(if end == .Old { c.old_texts } else { c.new_texts }, path)
+    if known is .Some(_) { return }
+    let lines = c.opened.repo.text(if end == .Old { c.opened.base } else { c.opened.head }, path)?
+    let at = c.texts.len()
+    c.texts.push(Text { lines })
+    let _ = if end == .Old { c.old_texts.insert(path.clone(), at) } else { c.new_texts.insert(path.clone(), at) }
+}
+
+/// Lines of a loaded file. Line n is at index n-1.
+fn Change.lines(c: Change, end: End, path: str) -> [str] from { c } {
+    let .Some(i) = found(if end == .Old { c.old_texts } else { c.new_texts }, path) else { return c.texts[0].lines[0..0] }
+    c.texts[i].lines[0..c.texts[i].lines.len()]
+}
+
+fn Change.slice(c: Change, end: End, path: str, r: Run) -> [str] from { c } {
+    let all = c.lines(end, path)
+    if r.is_empty() { return all[0..0] }
+    all[r.from - 1..r.to - 1]
+}
+
+fn Change.changed(c: Change, end: End, path: str, n: u64) -> bool {
+    let .Some(i) = c.file_at(end, path) else { return false }
+    for h in c.diff.files[i].hunks { if (if end == .Old { h.old } else { h.new }).has(n) { return true } }
+    false
+}
+
+fn Change.same_file(c: Change, p: Part) -> bool {
+    if p.old.is_empty() || p.new.is_empty() { return false }
+    if c.file_at(.Old, p.old) is .Some(i) { c.diff.files[i].new == p.new } else { false }
+}
+
+/// The narrowest move holding a line, so a line in two ranges is counted once.
+fn Change.mover(c: Change, end: End, path: str, n: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least = 0u64
+    for i in 0..c.parts.len() {
+        let p: view Part = c.parts[i]
+        let r = if end == .Old { p.was } else { p.now }
+        if !r.has(n) { continue }
+        if if end == .Old { p.old != path } else { p.new != path } { continue }
+        // Of two equal ranges, prefer the one that crosses files.
+        let size = r.len() * 2 + if c.same_file(p) { 1u64 } else { 0u64 }
+        if best == .None || size < least {
+            best = .Some(p.item)
+            least = size
+        }
+    }
+    best
+}
+
+/// The thing a changed line belongs to. Nothing for a line that did not change.
+fn Change.owner(c: Change, end: End, path: str, n: u64) -> Option<u64> {
+    if !c.changed(end, path, n) { return .None }
+    let m = c.mover(end, path, n)
+    if m != .None { return m }
+    let .Some(i) = c.file_at(end, path) else { return .None }
+    c.rest[i]
+}
+
+fn rows(lines: [str], r: Run) -> Vec<Row2> {
+    let out: Vec<Row2> = []
+    for i in 0..lines.len() { out.push(Row2 { n: r.from + i, state: SAME, pieces: plain_piece(lines[i]) }) }
+    out
+}
+
+/// Two ranges side by side, with long stretches that match folded away.
+fn Change.panel(c: Change, old: str, was: Run, new: str, now: Run) -> Panel {
+    let a = c.slice(.Old, old, was)
+    let b = c.slice(.New, new, now)
+    let left = rows(a, was)
+    let right = rows(b, now)
+    for r in mut left { if c.changed(.Old, old, r.n) && !is_blank(a[r.n - was.from]) { r.state = REMOVED } }
+    for r in mut right { if c.changed(.New, new, r.n) && !is_blank(b[r.n - now.from]) { r.state = ADDED } }
+    let folds: Vec<artery.Fold> = []
+    let same = 0u64
+    let start = Twin { a: 0u64, b: 0u64 }
+    let run = 0u64
+    let twins: Vec<Twin> = if was.is_empty() || now.is_empty() { [] } else { c.rules.align(a, b) }
+    for t in twins {
+        let m = c.rules.mark(a[t.a], b[t.b])
+        left[t.a].state = m.state
+        left[t.a].pieces = m.old.clone()
+        right[t.b].state = m.state
+        right[t.b].pieces = m.new.clone()
+        if m.state == CHANGED || (run > 0 && (t.a != start.a + run || t.b != start.b + run)) {
+            fold(mut folds, start, run)
+            run = 0
+        }
+        if m.state == CHANGED { continue }
+        if !is_blank(a[t.a]) { same += 1 }
+        if run == 0 { start = t }
+        run += 1
+    }
+    fold(mut folds, start, run)
+    Panel {
+        old: if was.is_empty() { .None } else { .Some(Code { path: old.clone(), rows: left }) }
+        new: if now.is_empty() { .None } else { .Some(Code { path: new.clone(), rows: right }) }
+        folds
+        same
+    }
+}
+
+fn fold(mut folds: Vec<artery.Fold>, start: Twin, run: u64) {
+    if run < FOLD + 2 * EDGE { return }
+    folds.push(artery.Fold { a0: start.a + EDGE, a1: start.a + run - EDGE - 1, b0: start.b + EDGE, b1: start.b + run - EDGE - 1 })
+}
+
+fn Change.widen(c: Change, end: End, path: str, r: Run) -> Run {
+    if r.is_empty() { return r }
+    Run { from: if r.from > CONTEXT { r.from - CONTEXT } else { 1u64 }, to: std.num.min(c.lines(end, path).len() + 1, r.to + CONTEXT) }
+}
+
+pub fn runs(ns: [u64]) -> Vec<Run> {
+    let out: Vec<Run> = []
+    for n in ns {
+        let k = out.len()
+        if k > 0 && out[k - 1].to == n { out[k - 1].to = n + 1 } else { out.push(Run { from: n, to: n + 1 }) }
+    }
+    out
+}
+
+fn places_left(old: [u64], new: [u64]) -> str {
+    let out: Vec<str> = []
+    for side in 0..2 {
+        let all = runs(if side == 0 { old } else { new })
+        if all.is_empty() { continue }
+        let said: Vec<str> = []
+        for r in all { if said.len() < 6 { said.push(r.label()) } }
+        let more = if all.len() > 6 { " and ${all.len() - 6} more" } else { "" }
+        out.push("${if side == 0 { "old" } else { "new" }} ${std.text.join(said, ", ")}$more")
+    }
+    std.text.join(out, "; ")
+}
+
+/// How much of a move is the same code, out of 100.
+fn percent(panels: [Panel]) -> f64 {
+    let same = 0u64
+    let size = 0u64
+    for p in panels {
+        same += p.same
+        size += std.num.max(full_rows(p.old), full_rows(p.new))
+    }
+    std.f64.round_ties_even(100.0 * same.to_f64() / std.num.max(size, 1u64).to_f64())
+}
+
+fn full_rows(code: Option<Code>) -> u64 {
+    let n = 0u64
+    if code is .Some(c) { for r in c.rows { if !row_blank(r) { n += 1 } } }
+    n
+}
+
+fn row_blank(r: Row2) -> bool {
+    for p in r.pieces { if !is_blank(p.text) { return false } }
+    true
+}
+
+fn Change.move_kind(c: Change, m: Move, panels: [Panel]) -> u64 {
+    if m.kind is .Some(k) { return k }
+    if m.from.is_empty() { return artery.NEW }
+    if m.to.is_empty() { return artery.GONE }
+    if c.same_file(Part { item: 0u64, old: m.from[0].path.clone(), was: NONE, new: m.to[0].path.clone(), now: NONE }) { return artery.EDIT }
+    let pct = percent(panels)
+    if pct == 100.0 { artery.MOVED } else if pct >= 80.0 { artery.LIGHT } else { artery.REWORK }
+}
+
+/// True when all that is left is names, imports, comments, blanks, or lines that only changed places.
+fn Change.is_noise(c: Change, f: File, old: [u64], new: [u64]) -> bool {
+    let sides: Vec<Vec<str>> = [[], []]
+    for n in old {
+        let t: view str = c.lines(.Old, f.old)[n - 1]
+        if !c.rules.is_trivial(t) { sides[0].push(c.rules.norm(t)) }
+    }
+    for n in new {
+        let t: view str = c.lines(.New, f.new)[n - 1]
+        if !c.rules.is_trivial(t) { sides[1].push(c.rules.norm(t)) }
+    }
+    sides[0].sort()
+    sides[1].sort()
+    sides[0] == sides[1]
+}
+
+@derive(Copy)
+struct Edit { was: Run, now: Run }
+
+fn Change.clear_between(c: Change, f: File, a: Edit, b: Edit) -> bool {
+    if a.was.is_empty() || a.now.is_empty() || b.was.is_empty() || b.now.is_empty() { return false }
+    if b.was.from + 1 > a.was.to + NEAR || b.now.from + 1 > a.now.to + NEAR { return false }
+    for n in a.was.to..b.was.from { if c.mover(.Old, f.old, n) != .None { return false } }
+    for n in a.now.to..b.now.from { if c.mover(.New, f.new, n) != .None { return false } }
+    true
+}
+
+/// What is left of a file that is on both sides.
+fn Change.edits(c: Change, f: File, mut quiet: Vec<Panel>) -> Vec<Panel> {
+    let found: Vec<Edit> = []
+    for h in f.hunks {
+        let old: Vec<u64> = []
+        let new: Vec<u64> = []
+        for n in h.old.from..h.old.to { if c.mover(.Old, f.old, n) == .None { old.push(n) } }
+        for n in h.new.from..h.new.to { if c.mover(.New, f.new, n) == .None { new.push(n) } }
+        if old.is_empty() && new.is_empty() { continue }
+        let was = runs(old)
+        let now = runs(new)
+        let noise = c.is_noise(f, old, new)
+        let pairs: Vec<Edit> = []
+        // Quiet lines pair up only when there is one stretch on each side. Edits also stand alone.
+        let one = if noise { was.len() == 1 && now.len() == 1 } else { was.len() <= 1 && now.len() <= 1 }
+        if one {
+            pairs.push(Edit { was: if was.is_empty() { NONE } else { was[0] }, now: if now.is_empty() { NONE } else { now[0] } })
+        } else {
+            for r in was { pairs.push(Edit { was: r, now: NONE }) }
+            for r in now { pairs.push(Edit { was: NONE, now: r }) }
+        }
+        for e in pairs {
+            if noise {
+                quiet.push(c.panel(f.old, e.was, f.new, e.now))
+                continue
+            }
+            let k = found.len()
+            if k > 0 && c.clear_between(f, found[k - 1], e) {
+                found[k - 1].was.to = e.was.to
+                found[k - 1].now.to = e.now.to
+            } else { found.push(e) }
+        }
+    }
+    let out: Vec<Panel> = []
+    for e in found { out.push(c.panel(f.old, c.widen(.Old, f.old, e.was), f.new, c.widen(.New, f.new, e.now))) }
+    out
+}
+
+/// What is left of a file that is on one side only.
+fn Change.one_sided(c: Change, f: File, left: [u64], mut quiet: Vec<Panel>) -> Vec<Panel> {
+    let gone = f.new.is_empty()
+    let out: Vec<Panel> = []
+    for r in runs(left) {
+        let text = if gone { c.slice(.Old, f.old, r) } else { c.slice(.New, f.new, r) }
+        let blank = true
+        let trivial = true
+        for t in text {
+            if !is_blank(t) { blank = false }
+            if !c.rules.is_trivial(t) { trivial = false }
+        }
+        if blank { continue }
+        let p = if gone { c.panel(f.old, r, "", NONE) } else { c.panel("", NONE, f.new, r) }
+        if trivial { quiet.push(move p) } else { out.push(move p) }
+    }
+    out
+}
+
+/// The changed lines of one file that no move covers.
+fn Change.file_thing(c: Change, f: File, old: [u64], new: [u64]) -> Thing {
+    let quiet: Vec<Panel> = []
+    let both = !f.old.is_empty() && !f.new.is_empty()
+    let gone = f.new.is_empty()
+    let panels = if both { c.edits(f, mut quiet) } else { c.one_sided(f, if gone { old } else { new }, mut quiet) }
+    let whole = if gone { old.len() == c.lines(.Old, f.old).len() } else { new.len() == c.lines(.New, f.new).len() }
+    let id = if both { "edit:${f.new}" } else if gone { "gone:${f.old}" } else { "new:${f.new}" }
+    let label = if both { "Edits" } else if gone { if whole { "Deleted file" } else { "Deleted" } } else if whole { "New file" } else { "New code" }
+    let kind = if panels.is_empty() { artery.NAMES } else if both { artery.EDIT } else if gone { artery.GONE } else { artery.NEW }
+    Thing { id, label, kind, note: "", removed: old.len(), added: new.len(), old: f.old.clone(), new: f.new.clone(), panels, quiet, left: .Some(places_left(old, new)) }
+}
+
+fn Change.check_place(c: Change, what: str, end: End, p: Place) fails { Stop } {
+    let n = c.lines(end, p.path).len()
+    if p.run.to > n + 1 { fail Stop { why: "$what: ${p.path} has $n lines, so ${p.run.label()} is out of range" } }
+}
+
+/// Every changed line belongs to exactly one thing, or this stops.
+fn Change.gather(mut c: Change, moves: [Move]) needs { std.sys.Process, std.sys.Env } fails { Stop } {
+    for i in 0..moves.len() {
+        let m: view Move = moves[i]
+        let what = "move ${m.id}"
+        for end in [End.Old, End.New] {
+            let side = if end == .Old { "old" } else { "new" }
+            for p in if end == .Old { m.from } else { m.to } {
+                if c.file_at(end, p.path) is .None { fail Stop { why: "$what: ${p.path} is not a changed $side file" } }
+                c.load(end, p.path)?
+                c.check_place(what, end, p)?
+            }
+        }
+        for k in 0..std.num.max(m.from.len(), m.to.len()) {
+            c.parts.push(Part {
+                item: i
+                old: if m.from.is_empty() { "" } else { m.from[k].path.clone() }
+                was: if m.from.is_empty() { NONE } else { m.from[k].run }
+                new: if m.to.is_empty() { "" } else { m.to[k].path.clone() }
+                now: if m.to.is_empty() { NONE } else { m.to[k].run }
+            })
+        }
+    }
+    for i in 0..moves.len() {
+        let m: view Move = moves[i]
+        let panels: Vec<Panel> = []
+        for p in c.parts { if p.item == i { panels.push(c.panel(p.old, p.was, p.new, p.now)) } }
+        c.things.push(Thing {
+            id: m.id.clone()
+            label: m.label.clone()
+            kind: c.move_kind(m, panels)
+            note: m.note.clone()
+            removed: 0u64
+            added: 0u64
+            old: if m.from.is_empty() { "" } else { m.from[0].path.clone() }
+            new: if m.to.is_empty() { "" } else { m.to[0].path.clone() }
+            panels
+            quiet: []
+            left: .None
+        })
+    }
+    for i in 0..c.diff.files.len() {
+        let old: Vec<u64> = []
+        let new: Vec<u64> = []
+        for h in c.diff.files[i].hunks.clone() {
+            for n in h.old.from..h.old.to { if c.mover(.Old, c.diff.files[i].old, n) is .Some(k) { c.things[k].removed += 1 } else { old.push(n) } }
+            for n in h.new.from..h.new.to { if c.mover(.New, c.diff.files[i].new, n) is .Some(k) { c.things[k].added += 1 } else { new.push(n) } }
+        }
+        if old.is_empty() && new.is_empty() { continue }
+        let t = c.file_thing(c.diff.files[i], old, new)
+        for other in c.things { if other.id == t.id { fail Stop { why: "a move cannot be called ${t.id}" } } }
+        c.rest[i] = .Some(c.things.len())
+        c.things.push(move t)
+    }
+    c.check_all_there()?
+}
+
+/// The counts must add up to what Git says, and no changed line may be missing from the panels.
+fn Change.check_all_there(c: Change) fails { Stop } {
+    let removed = 0u64
+    let added = 0u64
+    let seen_old: Vec<Vec<bool>> = []
+    let seen_new: Vec<Vec<bool>> = []
+    for f in c.diff.files {
+        seen_old.push(Vec.filled<bool>(c.lines(.Old, f.old).len() + 1, false))
+        seen_new.push(Vec.filled<bool>(c.lines(.New, f.new).len() + 1, false))
+    }
+    for t in c.things {
+        removed += t.removed
+        added += t.added
+        for i in 0..t.panels.len() + t.quiet.len() {
+            let p: view Panel = if i < t.panels.len() { t.panels[i] } else { t.quiet[i - t.panels.len()] }
+            if p.old is .Some(code) { if c.file_at(.Old, code.path) is .Some(k) { for r in code.rows { seen_old[k][r.n] = true } } }
+            if p.new is .Some(code) { if c.file_at(.New, code.path) is .Some(k) { for r in code.rows { seen_new[k][r.n] = true } } }
+        }
+    }
+    if removed != c.diff.removed || added != c.diff.added {
+        fail Stop { why: "grouped $removed removed and $added added lines but git says ${c.diff.removed} and ${c.diff.added}" }
+    }
+    for k in 0..c.diff.files.len() {
+        let f: view File = c.diff.files[k]
+        for h in f.hunks {
+            for n in h.old.from..h.old.to { if !seen_old[k][n] && !is_blank(c.lines(.Old, f.old)[n - 1]) { fail Stop { why: "a changed line would be hidden: old ${f.old}:$n" } } }
+            for n in h.new.from..h.new.to { if !seen_new[k][n] && !is_blank(c.lines(.New, f.new)[n - 1]) { fail Stop { why: "a changed line would be hidden: new ${f.new}:$n" } } }
+        }
+    }
+}

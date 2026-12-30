@@ -1,4 +1,7 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src '__HASH__'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Artery</title>
+/// The web page. `__DATA__` becomes the change and `__HASH__` the hash of the script, the only one allowed to run.
+namespace artery.diff
+
+const PAGE: str = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src '__HASH__'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Artery</title>
 <style>
 :root{--bg:#fcfcfc;--panel:#f6f6f6;--hover:#f0f0f0;--sel:#e8e8e8;--line:#d9d9d9;--mut:#646464;--fg:#202020;--acc:#0d74ce;--moved:#8c929e;--light:#08687f;--rework:#bf8600;--edit:#8e66f1;--new:#669f65;--del:#a60602;color-scheme:light}
 [data-theme=dark]{--bg:#111;--panel:#191919;--hover:#222;--sel:#2a2a2a;--line:#3a3a3a;--mut:#b4b4b4;--fg:#eee;--acc:#70b8ff;--moved:#747a87;--light:#5ed7fe;--rework:#faad00;--edit:#b98cff;--new:#b5e6aa;--del:#e0603a;color-scheme:dark}
@@ -225,3 +228,4 @@ $('modes').innerHTML=modes.length>1?modes.map(m=>`<button data-m="${m[0]}">${m[1
 if(D.look.length){const [f,...more]=D.look;$('top').innerHTML=`<button class="first" data-go="${f.id}"><span class="sm mut">Look here first <span class="tick"></span></span><b>${E(f.title)}</b><span class="mut">${text(f.short)}</span></button>`+(more.length?`<div class="second">${more.map(l=>`<button data-go="${l.id}">${E(l.title)} <span class="tick sm mut"></span></button>`).join('')}</div>`:'');$('top').classList.toggle('solo',!more.length)}
 let lw=0;new ResizeObserver(()=>{const w=innerWidth;if(w!==lw){lw=w;draw();joins()}}).observe(document.body);render();
 </script></body></html>
+"#

@@ -1,0 +1,212 @@
+/// Writes a page out as JSON for the web page.
+namespace artery.diff
+
+const STATE_NAMES: [str; 5] = ["", "del", "add", "chg", "name"]
+
+fn put_code(mut w: std.json.Writer, code: Option<Code>) {
+    let .Some(c) = code else {
+        w.null()
+        return
+    }
+    w.begin_object()
+    w.field_str("p", c.path)
+    w.key("L")
+    w.begin_array()
+    for r in c.rows {
+        w.begin_array()
+        w.u64(r.n)
+        w.str(STATE_NAMES[r.state])
+        w.begin_array()
+        for p in r.pieces {
+            w.begin_array()
+            w.u64(if p.hot { 1u64 } else { 0u64 })
+            w.str(p.text)
+            w.end_array()
+        }
+        w.end_array()
+        w.end_array()
+    }
+    w.end_array()
+    w.end_object()
+}
+
+fn put_panels(mut w: std.json.Writer, panels: [Panel]) {
+    w.begin_array()
+    for p in panels {
+        w.begin_object()
+        w.key("a")
+        put_code(mut w, p.old)
+        w.key("b")
+        put_code(mut w, p.new)
+        w.key("folds")
+        w.begin_array()
+        for f in p.folds {
+            w.begin_array()
+            w.u64(f.a0)
+            w.u64(f.a1)
+            w.u64(f.b0)
+            w.u64(f.b1)
+            w.end_array()
+        }
+        w.end_array()
+        w.end_object()
+    }
+    w.end_array()
+}
+
+/// Changes when the code shown or the words about it change, so a reviewed mark can be dropped.
+pub fn Page.sig(p: Page, title: str, note: str, things: [u64]) -> str {
+    let w = std.json.Writer.new()
+    w.begin_array()
+    w.str(title)
+    w.str(note)
+    for i in things {
+        put_panels(mut w, p.things[i].panels)
+        put_panels(mut w, p.things[i].quiet)
+    }
+    w.end_array()
+    let hash = std.crypto.sha256(w.view_of())
+    std.enc.hex_str(hash)[0..12].clone()
+}
+
+fn Page.put_ids(p: Page, mut w: std.json.Writer, name: str, things: [u64]) {
+    w.key(name)
+    w.begin_array()
+    for i in things { w.str(p.things[i].id) }
+    w.end_array()
+}
+
+fn put_name(mut w: std.json.Writer, name: str, value: str) { if value.is_empty() { w.field_null(name) } else { w.field_str(name, value) } }
+
+fn Page.put_kinds(p: Page, mut w: std.json.Writer, name: str, kinds: [Kind], owners: [Vec<Option<u64>>]) {
+    w.key(name)
+    w.begin_object()
+    for i in 0..kinds.len() {
+        w.key(kinds[i].id)
+        w.begin_object()
+        w.field_str("name", kinds[i].name)
+        w.field_str("kind", kinds[i].kind)
+        w.field_str("does", kinds[i].does)
+        w.key("rows")
+        w.begin_array()
+        for r in kinds[i].rows {
+            w.begin_array()
+            w.str(r.name)
+            w.str(r.note)
+            w.end_array()
+        }
+        w.end_array()
+        w.key("code")
+        w.begin_array()
+        for o in owners[i] { if o is .Some(k) { w.str(p.things[k].id) } else { w.null() } }
+        w.end_array()
+        w.end_object()
+    }
+    w.end_object()
+}
+
+fn Page.put_shapes(p: Page, mut w: std.json.Writer, s: Shapes) {
+    w.begin_object()
+    p.put_kinds(mut w, "old", s.old, s.old_owner)
+    p.put_kinds(mut w, "new", s.new, s.new_owner)
+    w.key("links")
+    w.begin_array()
+    for j in s.joints {
+        w.begin_array()
+        w.str(s.old[j.a].id)
+        w.u64(j.am)
+        w.str(s.new[j.b].id)
+        w.u64(j.bm)
+        w.str(KIND_NAMES[j.kind])
+        w.begin_array()
+        for i in j.things { w.str(p.things[i].id) }
+        w.end_array()
+        w.end_array()
+    }
+    w.end_array()
+    w.key("notes")
+    w.begin_object()
+    for r in s.remarks { w.field_str("${r.a}>${r.b}", r.text) }
+    w.end_object()
+    w.end_object()
+}
+
+pub fn Page.json(p: Page) -> str fails { Stop } {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("title", p.title)
+    w.field_raw("link", p.link) catch { _ => fail Stop { why: "the link is not JSON" } }
+    w.field_str("web", p.web)
+    w.field_str("base", p.base)
+    w.field_str("head", p.head)
+    w.field_u64("removed", p.removed)
+    w.field_u64("added", p.added)
+    w.field_u64("files", p.files)
+    w.key("items")
+    w.begin_object()
+    for t in p.things {
+        w.key(t.id)
+        w.begin_object()
+        w.field_str("id", t.id)
+        w.field_str("label", t.label)
+        w.field_str("kind", KIND_NAMES[t.kind])
+        w.field_str("note", t.note)
+        w.field_u64("l", t.removed)
+        w.field_u64("r", t.added)
+        w.key("blocks")
+        put_panels(mut w, t.panels)
+        w.key("quiet")
+        put_panels(mut w, t.quiet)
+        if t.left is .Some(s) { w.field_str("where", s) }
+        w.end_object()
+    }
+    w.end_object()
+    w.key("groups")
+    w.begin_array()
+    for b in p.bunches {
+        w.begin_object()
+        w.field_str("id", b.id)
+        put_name(mut w, "a", b.old)
+        put_name(mut w, "b", b.new)
+        p.put_ids(mut w, "items", b.things)
+        w.field_u64("l", b.removed)
+        w.field_u64("r", b.added)
+        w.field_bool("test", b.tests)
+        w.field_bool("moved", b.moved)
+        w.field_bool("quiet", b.quiet)
+        w.end_object()
+    }
+    w.end_array()
+    w.key("empty")
+    w.begin_array()
+    for e in p.empty { w.str(e) }
+    w.end_array()
+    w.key("look")
+    w.begin_array()
+    for i in 0..p.views.len() {
+        let v: view View = p.views[i]
+        w.begin_object()
+        w.field_str("id", "look:$i")
+        w.field_str("title", v.title)
+        w.field_str("short", v.short)
+        w.field_str("text", v.text)
+        p.put_ids(mut w, "items", v.things)
+        p.put_ids(mut w, "lit", v.lit)
+        w.end_object()
+    }
+    w.end_array()
+    w.key("types")
+    if p.shapes is .Some(s) { p.put_shapes(mut w, s) } else { w.null() }
+    w.end_object()
+    w.finish()
+}
+
+pub fn Page.html(p: Page) -> str fails { Stop } {
+    let from = std.text.rfind(PAGE, "<script>") catch { _ => fail Stop { why: "the page has no script" } }
+    let to = std.text.rfind(PAGE, "</script>") catch { _ => fail Stop { why: "the page has no script" } }
+    let script = std.bytes.of_str(PAGE[from + 8..to].clone())
+    let hash = std.enc.base64_str(std.crypto.sha256(script.view_of()), .Standard)
+    // Without this, text in the change could close the block it sits in.
+    let data = std.text.replace(p.json()?, "<", "\\u003c")
+    std.text.replace(std.text.replace(PAGE, "__HASH__", "sha256-$hash"), "__DATA__", data)
+}

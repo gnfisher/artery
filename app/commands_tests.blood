@@ -1,0 +1,380 @@
+namespace artery.diff
+
+bundle Desk = { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Null, std.sys.Env.Test }
+
+priv fn settle(dir: str) needs { std.sys.Env.TestControl } {
+    std.sys.Env.Test.set("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+    std.sys.Env.Test.set("ARTERY_HOME", dir)
+    std.sys.Env.Test.set("ARTERY_APP", "$dir/app")
+}
+
+priv fn write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of())?
+}
+
+priv fn steps(from: u64, to: u64) -> str {
+    let out = ""
+    for i in from..to { out.push("\tstep$i(alpha, beta, $i)\n") }
+    out
+}
+
+/// The example, changed by replacing one piece of its text.
+priv fn example(dir: str, old: str, new: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let from = std.sys.Fs.resolve("../example")?
+    let text = std.text.replace(std.text.replace(std.sys.Fs.read_text("$from/change.json")?, "\"before\": \"before\"", "\"before\": \"$from/before\""), "\"after\": \"after\"", "\"after\": \"$from/after\"")
+    assert old.is_empty() || text.contains(old)
+    write("$dir/change.json", if old.is_empty() { text } else { std.text.replace(text, old, new) })?
+    "$dir/change.json"
+}
+
+priv fn folders(dir: str, more: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    write("$dir/change.json", "{\"title\": \"T\", \"source\": {\"before\": \"before\", \"after\": \"after\"}$more}")?
+    "$dir/change.json"
+}
+
+priv fn refusal(change: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let _ = ready(change) catch { e => return e.why.clone() }
+    ""
+}
+
+priv fn put_refusal(p: Page, dir: str, asked: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let _ = put_up(p, dir, asked) catch { e => return e.why.clone() }
+    ""
+}
+
+priv fn shell(dir: str, script: str) -> str needs { std.sys.Process, std.sys.Env } fails { Stop } {
+    run("sh", ["-ec", "cd '$dir'; g() { git -c user.name=t -c user.email=t@t -c commit.gpgSign=false -c core.hooksPath=/dev/null \"$$@\"; }; $script"], [])?.trim()
+}
+
+/// A stand-in for the window. It holds the window's lock, and `take` accepts the newest change.
+priv fn stand_in(dir: str, script: str) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError, Stop } {
+    write("$dir/held", "take() { t=$$(sed -n 's/.*\"turn\":\\([0-9]*\\).*/\\1/p' \"$$1/view.json\"); printf '{\"title\":\"\",\"looking\":\"\",\"name\":\"\",\"places\":[],\"reviewed\":[],\"read\":0,\"steps\":0,\"turn\":%s}' \"$$t\" > \"$$1/state.json\"; }\n$script\n")?
+    write("$dir/app", "#!/bin/sh\nexec /usr/bin/lockf -k \"$$2/.window.lock\" /bin/sh '$dir/held' \"$$2\"\n")?
+    let _ = shell(dir, "chmod +x app")?
+}
+
+const SERVE: str = "i=0; while [ $$i -lt 40 ]; do take \"$$1\"; sleep 0.05; i=$$((i+1)); done"
+
+priv fn saved(dir: str) -> artery.Doc needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.decode<artery.Doc>(std.sys.Fs.read_text("$dir/view.json")?)?
+}
+
+test "comparing nothing with nothing is a full match" {
+    let none: Vec<str> = []
+    assert char_ratio("", "") == 1.0
+    assert opcodes(none, none).is_empty()
+}
+
+test "the first of two equal matches wins" {
+    assert opcodes(["b", "a"], ["a", "b", "b"])[1] == (Op { tag: EQUAL, a0: 0, a1: 1, b0: 1, b1: 2 })
+}
+
+test "a line repeated more than 200 times still counts as a match" {
+    let a: Vec<str> = ["first"]
+    let b: Vec<str> = ["other"]
+    for _ in 0..200 {
+        a.push("}")
+        b.push("}")
+    }
+    assert opcodes(a, b)[1] == (Op { tag: EQUAL, a0: 1, a1: 201, b0: 1, b1: 201 })
+}
+
+test "every changed line has one owner and reaches the window" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let p = ready(example(t.path(), "", "")?)?
+        assert p.removed == 134 && p.added == 190
+        let d = p.doc("", 1)?
+        let old = 0u64
+        let new = 0u64
+        for i in d.items {
+            old += i.old
+            new += i.new
+        }
+        assert old == 134 && new == 190
+        assert std.json.encode(d).contains("window")
+    }
+}
+
+test "a small edit inside a big move is not folded away" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        write("$dir/before/a.go", steps(0, 60))?
+        write("$dir/after/a.go", "// moved\n")?
+        write("$dir/after/b.go", "${steps(0, 30)}\tchargeTwice(card)\n${steps(31, 60)}")?
+        let p = ready(folders(dir, ", \"moves\": [{\"id\": \"m\", \"title\": \"M\", \"from\": \"a.go:1-60\", \"to\": \"b.go:1-60\"}]")?)?
+        let d = p.doc("", 1)?
+        let at = d.items.find_index { i => i.id == "m" } ?? 99
+        let block = d.items[at].blocks[0].clone()
+        let .Some(side) = block.new else { fail Stop { why: "no new side" } }
+        assert side.lines[30].state != 0
+        assert !block.folds.is_empty()
+        for f in block.folds { assert !(f.b0 <= 30 && 30 <= f.b1) }
+    }
+}
+
+test "the summary says which lines no move explains" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        write("$dir/before/a.go", steps(0, 20))?
+        write("$dir/before/b.go", "// b\n")?
+        write("$dir/after/a.go", steps(0, 5))?
+        write("$dir/after/b.go", "// b\n${steps(5, 15)}")?
+        let p = ready(folders(dir, ", \"moves\": [{\"id\": \"m\", \"title\": \"M\", \"from\": \"a.go:6-15\", \"to\": \"b.go:2-11\"}]")?)?
+        assert p.summary("x").contains("edit:a.go   old 16-20")
+    }
+}
+
+test "files with no text changes are still listed" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        write("$dir/before/old name.go", steps(0, 20))?
+        write("$dir/after/new name.go", steps(0, 20))?
+        write("$dir/before/logo.png", "\u{0}\u{1}")?
+        write("$dir/after/logo.png", "\u{0}\u{2}")?
+        write("$dir/before/x.go", "a\n")?
+        write("$dir/after/x.go", "b\n")?
+        write("$dir/after/blank.txt", "")?
+        let d = ready(folders(dir, "")?)?.doc("", 1)?
+        assert d.files == 4
+        d.empty.sort()
+        assert d.empty == ["blank.txt", "logo.png", "new name.go"]
+    }
+}
+
+test "uncommitted work is read without touching the repository" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        let state = "git status --porcelain; git rev-parse HEAD"
+        let _ = shell(dir, "mkdir repo; cd repo; g init -q; echo one > a.txt; g add .; g commit -qm x; echo two > a.txt; echo three > new.txt")?
+        let was = shell("$dir/repo", state)?
+        write("$dir/change.json", "{\"title\": \"T\", \"source\": {\"repo\": \"repo\", \"base\": \"HEAD\"}}")?
+        let p = ready("$dir/change.json")?
+        assert p.removed == 1 && p.added == 2 && p.files == 2
+        assert shell("$dir/repo", state)? == was
+    }
+}
+
+test "the reader's signing and hooks do not get in the way" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        write("$dir/hooks/pre-commit", "#!/bin/sh\nexit 1\n")?
+        let _ = shell(dir, "chmod +x hooks/pre-commit")?
+        write("$dir/config", "[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = false\n[core]\n\thooksPath = $dir/hooks\n")?
+        std.sys.Env.Test.set("GIT_CONFIG_GLOBAL", "$dir/config")
+        write("$dir/before/a.go", "a\n")?
+        write("$dir/after/a.go", "b\n")?
+        assert ready(folders(dir, "")?)?.files == 1
+    }
+}
+
+test "Git settings left by a hook do not lead to another repository" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        let state = "cd mine; git status --porcelain; git log --format=%H; git ls-files -s"
+        let _ = shell(dir, "mkdir mine; cd mine; g init -q; echo a > a; g add .; g commit -qm one; echo b > b")?
+        let was = shell(dir, state)?
+        write("$dir/before/a.go", "a\n")?
+        write("$dir/after/a.go", "b\n")?
+        for v in [("GIT_DIR", "$dir/mine/.git"), ("GIT_INDEX_FILE", "$dir/mine/.git/index"), ("GIT_WORK_TREE", "$dir/mine")] {
+            std.sys.Env.Test.set(v.0, v.1)
+        }
+        let p = ready(folders(dir, "")?)?
+        assert p.files == 1 && p.removed == 1 && p.added == 1
+        assert shell(dir, state)? == was
+    }
+}
+
+test "a folder inside the repository and the reader's diff settings give the same lines" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        let _ = shell(dir, "mkdir -p repo/in; cd repo; g init -q; seq 9 > top; seq 9 > in/low; g add .; g commit -qm one; for f in top in/low; do sed -e 's/^3$$/x/' -e 's/^5$$/y/' $$f > t; mv t $$f; done; g commit -qam two")?
+        write("$dir/config", "[diff]\n\tinterHunkContext = 3\n\trelative = true\n")?
+        std.sys.Env.Test.set("GIT_CONFIG_GLOBAL", "$dir/config")
+        for range in ["HEAD~1..HEAD", "HEAD~1.."] {
+            let change = "$dir/${range.len()}.json"
+            start(range, change, "$dir/repo/in")?
+            let p = ready(change)?
+            assert p.files == 2 && p.removed == 4 && p.added == 4
+        }
+    }
+}
+
+test "saved source can be read only by its owner" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        stand_in(dir, SERVE)?
+        let change = example(dir, "", "")?
+        build(change, "$dir/page.html")?
+        let _ = put_up(ready(change)?, "$dir/w", "")?
+        assert shell(dir, "stat -f %Lp page.html w/view.json")? == "600\n600"
+    }
+}
+
+test "starting on local work leaves out what landed on main since" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        let _ = shell(dir, "mkdir repo; cd repo; g init -q -b main; c() { echo $$1 > $$1; g add .; g commit -qm \"Add $$1\"; }; c first; g checkout -qb topic; c mine; g checkout -q main; c theirs; g checkout -q topic; echo draft > draft")?
+        start("main", "$dir/local.json", "$dir/repo")?
+        start("main..topic", "$dir/range.json", "$dir/repo")?
+        let local = ready("$dir/local.json")?
+        let range = ready("$dir/range.json")?
+        assert local.files == 2 && local.removed == 0
+        assert range.files == 1 && range.removed == 0 && range.title == "Add mine"
+    }
+}
+
+test "mistakes in a change file are refused by name" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        for c in [
+            ("checkout/checkout.go:25-34", "checkout/checkout.go:25-9999", "checkout.go"),
+            ("\"moves\":", "\"moevs\":", "moevs"),
+            ("\"look\": [", "\"look\": [{\"title\": \"A\", \"show\": [\"total\"]}, {\"title\": \"B\", \"show\": [\"total\"]},", "at most three more"),
+            ("checkout/checkout.go:25-34", "checkout/checkout.go:1-18446744073709551615", "path:first-last"),
+            ("\"links\": [", "\"links\": [[\"Order\", \"Bill\", \"Nope\"],", "Nope"),
+        ] {
+            assert refusal(example(dir, c.0, c.1)?).contains(c.2)
+        }
+        assert refusal(folders(dir, ", \"types\": true")?).contains("types")
+        assert refusal(folders(dir, ",")?).contains("not JSON")
+        assert refusal("$dir/none.json").contains("none.json")
+    }
+}
+
+test "text in the change cannot close the block the page keeps it in" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let bad = "</script><script>alert(1)</script>"
+        let p = ready(example(t.path(), "Split payment out of orders", bad)?)?
+        assert p.title == bad
+        assert !p.html()?.contains("<script>alert(1)")
+    }
+}
+
+test "showing again updates the open window, even when its program is gone" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        stand_in(dir, SERVE)?
+        assert put_up(ready(example(dir, "", "")?)?, "$dir/w", "")?
+        let first = saved("$dir/w")?
+        std.sys.Fs.remove_tree("$dir/app")?
+        assert !put_up(ready(example(dir, "Tips are smaller", "Tips are lower")?)?, "$dir/w", "refund")?
+        let second = saved("$dir/w")?
+        assert second.open == "i:refund" && second.turn > first.turn
+        assert second.looks[1].title.starts_with("Tips are lower")
+    }
+}
+
+test "a window that closes without reading the change is opened again" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        let p = ready(example(dir, "", "")?)?
+        stand_in(dir, SERVE)?
+        let _ = shell(dir, "mkdir w; lockf -k w/.window.lock sleep 0.6 >/dev/null 2>&1 &")?
+        while !is_open("$dir/w") { wait_a_bit() }
+        assert put_up(p, "$dir/w", "")?
+    }
+}
+
+test "a window that fails says why" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        stand_in(dir, "echo 'no desktop here' >&2; exit 1")?
+        assert put_refusal(ready(example(dir, "", "")?)?, "$dir/w", "").contains("no desktop here")
+    }
+}
+
+test "a wrong name suggests the right one and leaves the window alone" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        write("$dir/w/view.json", "as it was")?
+        assert put_refusal(ready(example(dir, "", "")?)?, "$dir/w", "refnd").contains("i:refund")
+        assert std.sys.Fs.read_text("$dir/w/view.json")? == "as it was"
+    }
+}
+
+test "each change has its own window" {
+    assert folder_name("", "/one/change.json") != folder_name("", "/two/change.json")
+    assert folder_name("https://github.com/a/b/pull/1", "/x") != folder_name("https://github.com/a/b/pull/12", "/x")
+    assert folder_name("https://github.com/a/b/pull/1", "/one") == folder_name("https://github.com/a/b/pull/1", "/two")
+}
+
+test "types with a member on one side can be opened" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        write("$dir/before/a.go", "type Old struct {\n\tkept int\n\tgone int\n}\n")?
+        write("$dir/after/a.go", "type New struct {\n\tkept int\n}\ntype Bill struct {\n\tfresh int\n}\n")?
+        let types = "{\"old\": {\"Old\": {\"name\": \"Old\", \"file\": \"a.go\", \"rows\": [\"kept\", \"gone\"]}}, \"new\": {\"New\": {\"name\": \"New\", \"file\": \"a.go\", \"rows\": [\"kept\"]}, \"Bill\": {\"name\": \"Bill\", \"file\": \"a.go\", \"rows\": [\"fresh\"]}}, \"links\": [[\"Old\", \"New\", \"kept\"]]}"
+        let named: Vec<str> = []
+        for n in names(ready(folders(dir, ", \"types\": $types")?)?.doc("", 1)?) { if n.starts_with("t:") { named.push(n.clone()) } }
+        assert named == ["t:>Bill", "t:Old>", "t:Old>New"]
+    }
+}
+
+test "looking reports only open windows" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        for name in ["Open", "Closed"] {
+            write("$dir/$name/state.json", std.json.encode(artery.Report { title: "$name one", looking: "look:0", name: "Read this", places: ["a.go:1-9"], reviewed: [], read: 2, steps: 5, turn: 1 }))?
+        }
+        let lock = std.sys.Fs.lock_path("$dir/Open/window")?
+        defer lock.release()
+        let said = looking()
+        assert said.contains("Open one") && said.contains("a.go:1-9") && said.contains("2 of 5")
+        assert !said.contains("Closed one")
+    }
+}
