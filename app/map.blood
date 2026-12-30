@@ -281,7 +281,7 @@ priv fn Sheet.mark(mut p: Sheet, mut v: ui.View<Msg>, s: State, r: Rib, x1: f32,
     if h >= 14.0 {
         let room = (x2 - x1) * 0.36
         let name = fit(mut v, r.part.name, plain(11.5), room, false)
-        p.label(if old { x1 + 16.0 } else { x2 - 16.0 - room }, y + h * 0.5 - 8.0, room, name, if old { plain(11.5) } else { ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right) }, if r.lit { p.ink_on(r.part.kind) } else { p.ink(if dim { MUTED } else { TEXT }) })
+        p.within(if old { x1 + 16.0 } else { x2 - 16.0 - room }, y, room, h, name, if old { plain(11.5) } else { ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right) }, if r.lit { p.ink_on(r.part.kind) } else { p.ink(if dim { MUTED } else { TEXT }) })
     }
 }
 
@@ -331,7 +331,7 @@ pub fn State.draw_map(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect, scroll
             if r.bh >= 14.0 {
                 let room = (x2 - x1) * 0.56
                 let name = fit(mut v, r.part.name, plain(11.5), room, false)
-                p.label(x2 - 16.0 - room, by + r.bh * 0.5 - 8.0, room, name, ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), if r.lit { p.ink_on(r.part.kind) } else { p.ink(if dim { MUTED } else { TEXT }) })
+                p.within(x2 - 16.0 - room, by, room, r.bh, name, ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), if r.lit { p.ink_on(r.part.kind) } else { p.ink(if dim { MUTED } else { TEXT }) })
             }
         }
     }

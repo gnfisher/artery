@@ -41,8 +41,8 @@ priv fn Pen.line(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, y: f32, w: f
     if l.state == 1 || l.state == 2 || l.state == 3 { c.p.tile(x + 1.0, y, w - 2.0, ROW, tint) }
     let sign = match l.state { 1u64 => "-", 2u64 => "+", 3u64 => "~", _ => "" }
     let gutter = c.char_w * 5.0 + 8.0
-    c.p.label(x, y + 1.0, gutter - 6.0, "${l.n}", ui.Font.aligned(11.0, ui.FACE_MONO, ui.TextAlign.Right), c.p.ink(FAINT))
-    c.p.label(x + gutter, y + 1.0, 12.0, sign, mono(12.0), c.p.ink(MUTED))
+    c.p.within(x, y, gutter - 6.0, ROW, "${l.n}", ui.Font.aligned(11.0, ui.FACE_MONO, ui.TextAlign.Right), c.p.ink(FAINT))
+    c.p.within(x + gutter, y, 12.0, ROW, sign, mono(12.0), c.p.ink(MUTED))
     let left = x + gutter + c.char_w * 2.0
     for q in l.pieces { for i in 0..q.text.len() { if q.text.byte(i) >= 128u8 { return c.uneven(mut v, l, left, x + w - left, y, old) } } }
     let room = std.num.max<f32>((x + w - left) / c.char_w - 1.0, 0.0).to_u64()
@@ -56,7 +56,7 @@ priv fn Pen.line(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, y: f32, w: f
             let px = left + (a - from).to_f32() * c.char_w
             let wide = (b - a).to_f32() * c.char_w
             if q.hot && l.state == 3 { c.p.tile(px, y, wide, ROW, c.p.differs(old)) }
-            c.p.label(px, y + 1.0, wide + 8.0, cut(q.text, a - col, b - col), mono(12.0), c.p.ink(if l.soft { SOFT } else { TEXT }))
+            c.p.within(px, y, wide + 8.0, ROW, cut(q.text, a - col, b - col), mono(12.0), c.p.ink(if l.soft { SOFT } else { TEXT }))
         }
         col += n
     }
@@ -107,7 +107,7 @@ priv fn Pen.uneven(mut c: Pen, mut v: ui.View<Msg>, l: Line, left: f32, w: f32, 
         if shown.is_empty() { continue }
         let wide = v.measure_text(shown, mono(12.0))
         if q.hot && l.state == 3 { c.p.tile(left + start, y, wide, ROW, c.p.differs(old)) }
-        c.p.label(left + start, y + 1.0, wide + 8.0, shown, mono(12.0), c.p.ink(if l.soft { SOFT } else { TEXT }))
+        c.p.within(left + start, y, wide + 8.0, ROW, shown, mono(12.0), c.p.ink(if l.soft { SOFT } else { TEXT }))
     }
     c.p.over = std.num.max<f32>(c.p.over, x + c.across + c.char_w * 2.0 - w)
 }
@@ -143,8 +143,8 @@ priv fn Pen.card(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, y: f32, w: f
     let path = fit(mut v, side.path, plain(12.0), w - ww - 34.0, true)
     let link = !side.url.is_empty()
     if c.p.sees(y, HEAD) {
-        c.p.label(x + 12.0, y + 6.0, w, path, plain(12.0), c.p.ink(if link && s.hover == source { ACCENT } else { TEXT }))
-        c.p.label(x + w - ww - 10.0, y + 6.0, ww + 6.0, when, plain(11.5), c.p.ink(MUTED))
+        c.p.within(x + 12.0, y, w, HEAD, path, plain(12.0), c.p.ink(if link && s.hover == source { ACCENT } else { TEXT }))
+        c.p.within(x + w - ww - 10.0, y, ww + 6.0, HEAD, when, plain(11.5), c.p.ink(MUTED))
         if link { c.p.click(x, y, w, HEAD, source) }
     }
     let cy = y + HEAD
@@ -157,7 +157,7 @@ priv fn Pen.card(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, y: f32, w: f
             let act = Act.Unfold { id: b.id * FOLDS + i }
             let open = s.unfolded.contains(b.id * FOLDS + i)
             c.p.tile(x + 1.0, cy + 2.0, w - 2.0, ROW, c.p.ink(if s.hover == act { SELECTED } else { HOVER }))
-            c.p.label(x + 12.0, cy + 3.0, w, if open { "Hide ${to - from + 1} matching lines" } else { "${to - from + 1} matching lines" }, plain(11.0), c.p.ink(MUTED))
+            c.p.within(x + 12.0, cy + 2.0, w, ROW, if open { "Hide ${to - from + 1} matching lines" } else { "${to - from + 1} matching lines" }, plain(11.0), c.p.ink(MUTED))
             c.p.click(x, cy, w, ROW + 4.0, act)
             cy += ROW + 4.0
             if open { cy += c.lines(mut v, s, x, cy, w, side, from, to + 1, old) }
@@ -207,8 +207,8 @@ priv fn Pen.item(mut c: Pen, mut v: ui.View<Msg>, s: State, i: u64) {
         let about = if KINDS[it.kind] == it.label { "" } else { KINDS[it.kind].clone() }
         if it.old + it.new > 0 { about = if about.is_empty() { change_count(it.old, it.new) } else { "$about, ${change_count(it.old, it.new)}" } }
         let label = fit(mut v, it.label, strong(13.0), c.p.at.w - PAD * 2.0 - 27.0 - v.measure_text(about, plain(12.0)), false)
-        c.p.label(PAD + 17.0, c.y, c.p.at.w, label, strong(13.0), c.p.ink(TEXT))
-        c.p.label(PAD + 17.0 + v.measure_text(label, strong(13.0)) + 10.0, c.y + 1.0, 600.0, about, plain(12.0), c.p.ink(MUTED))
+        c.p.within(PAD + 17.0, c.y, c.p.at.w, 19.0, label, strong(13.0), c.p.ink(TEXT))
+        c.p.within(PAD + 17.0 + v.measure_text(label, strong(13.0)) + 10.0, c.y, 600.0, 19.0, about, plain(12.0), c.p.ink(MUTED))
     }
     c.y += 26.0
     if !it.note.is_empty() { c.y += c.p.words(mut v, PAD + 17.0, c.y, std.num.min<f32>(c.p.at.w - PAD * 2.0 - 17.0, 760.0), it.note, 13.0, c.p.ink(MUTED), 100u64) + 10.0 }
@@ -226,8 +226,8 @@ priv fn Pen.item(mut c: Pen, mut v: ui.View<Msg>, s: State, i: u64) {
 priv fn Pen.row(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, text: str, about: str, act: Act) {
     let w = c.p.at.w - x - PAD
     c.p.panel(x, c.y, w, 28.0, if s.hover == act { HOVER } else { BG }, RULE, 0.0)
-    c.p.label(x + 10.0, c.y + 5.0, w, fit(mut v, text, plain(12.5), w - 36.0 - v.measure_text(about, plain(11.5)), !about.is_empty()), plain(12.5), c.p.ink(if about.is_empty() { MUTED } else { TEXT }))
-    c.p.label(x, c.y + 6.0, w - 10.0, about, ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), c.p.ink(MUTED))
+    c.p.within(x + 10.0, c.y, w, 28.0, fit(mut v, text, plain(12.5), w - 36.0 - v.measure_text(about, plain(11.5)), !about.is_empty()), plain(12.5), c.p.ink(if about.is_empty() { MUTED } else { TEXT }))
+    c.p.within(x, c.y, w - 10.0, 28.0, about, ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), c.p.ink(MUTED))
     c.p.click(x, c.y, w, 28.0, act)
     c.y += 32.0
 }
@@ -247,8 +247,8 @@ priv fn Pen.type_card(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, w: f32,
     c.p.panel(x, c.y, w, h, PANEL, RULE, 1.0)
     let when = "${t.kind}, ${if old { "before" } else { "after" }}"
     let name = fit(mut v, t.name, strong(13.5), w - 34.0 - v.measure_text(when, plain(11.5)), false)
-    c.p.label(x + 12.0, c.y + 8.0, w, name, strong(13.5), c.p.ink(TEXT))
-    c.p.label(x + 22.0 + v.measure_text(name, strong(13.5)), c.y + 9.0, w, when, plain(11.5), c.p.ink(MUTED))
+    c.p.within(x + 12.0, c.y + 4.0, w, 26.0, name, strong(13.5), c.p.ink(TEXT))
+    c.p.within(x + 22.0 + v.measure_text(name, strong(13.5)), c.y + 4.0, w, 26.0, when, plain(11.5), c.p.ink(MUTED))
     let _ = c.p.words(mut v, x + 12.0, c.y + 30.0, w - 24.0, t.does, 12.0, c.p.ink(MUTED), 20u64)
     for i in 0..t.members.len() {
         let m: view Member = t.members[i]
@@ -274,8 +274,8 @@ priv fn Pen.type_card(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, w: f32,
             c.p.click(x, y, w, MEMBER, act)
         }
         let nw = std.num.min<f32>(v.measure_text(m.name, mono(12.0)), w * 0.6)
-        c.p.label(x + 12.0, y + 4.0, w, fit(mut v, m.name, mono(12.0), w * 0.6, false), mono(12.0), c.p.ink(if mine { TEXT } else { FAINT }))
-        c.p.label(x + 24.0 + nw, y + 5.0, w, fit(mut v, about, plain(11.5), w - nw - 40.0, false), plain(11.5), c.p.ink(if mine { MUTED } else { FAINT }))
+        c.p.within(x + 12.0, y, w, MEMBER, fit(mut v, m.name, mono(12.0), w * 0.6, false), mono(12.0), c.p.ink(if mine { TEXT } else { FAINT }))
+        c.p.within(x + 24.0 + nw, y, w, MEMBER, fit(mut v, about, plain(11.5), w - nw - 40.0, false), plain(11.5), c.p.ink(if mine { MUTED } else { FAINT }))
     }
     h
 }

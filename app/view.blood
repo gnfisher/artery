@@ -98,20 +98,20 @@ priv fn State.draw_top(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
     let (n, of) = s.progress()
     let progress = "$n of $of reviewed"
     x -= v.measure_text(progress, plain(12.0)) + 14.0
-    p.label(x, 18.0, 200.0, progress, plain(12.0), p.ink(MUTED))
+    p.within(x, 13.0, 200.0, 26.0, progress, plain(12.0), p.ink(MUTED))
     let facts = "${s.doc.removed} removed, ${s.doc.added} added in ${many(s.doc.files, "file")}"
     let fw = v.measure_text(facts, plain(12.0))
     let lw = if s.doc.link.is_empty() { 0.0 } else { v.measure_text(s.doc.link, plain(12.0)) + 12.0 }
     let room = std.num.max<f32>(x - TITLE_X - fw - lw - 40.0, 120.0)
     let title = fit(mut v, s.doc.title, strong(15.0), room, false)
-    p.label(TITLE_X, 15.0, room + 20.0, title, strong(15.0), p.ink(TEXT))
+    p.within(TITLE_X, 12.0, room + 20.0, 26.0, title, strong(15.0), p.ink(TEXT))
     let fx = TITLE_X + v.measure_text(title, strong(15.0)) + 16.0
     if lw > 0.0 {
-        p.label(fx, 18.0, lw, s.doc.link, plain(12.0), p.ink(ACCENT))
+        p.within(fx, 13.0, lw, 26.0, s.doc.link, plain(12.0), p.ink(ACCENT))
         p.click(fx - 4.0, 11.0, lw, 30.0, .Site)
     }
     let last = if s.problem.is_empty() { facts } else { s.problem.clone() }
-    p.label(fx + lw, 18.0, x - fx - lw, last, plain(12.0), if s.problem.is_empty() { p.ink(MUTED) } else { p.hue(REWORK) })
+    p.within(fx + lw, 13.0, x - fx - lw, 26.0, last, plain(12.0), if s.problem.is_empty() { p.ink(MUTED) } else { p.hue(REWORK) })
     p
 }
 
@@ -127,9 +127,13 @@ priv fn State.draw_looks(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
     let on = here == .Some(Target.Look { i: 0 })
     p.panel(PAD, 0.0, w, at.h, if on { SELECTED } else if s.hover == act { HOVER } else { PANEL }, if on { TEXT } else { MUTED }, 2.0)
     p.click(PAD, 0.0, w, at.h, act)
-    p.label(PAD + 16.0, 9.0, 300.0, if s.reviewed(.Look { i: 0 }) { "Look here first - reviewed" } else { "Look here first" }, plain(11.5), p.ink(MUTED))
-    p.label(PAD + 16.0, 25.0, w - 32.0, fit(mut v, s.doc.looks[0].title, strong(19.0), w - 32.0, false), strong(19.0), p.ink(TEXT))
-    let _ = p.words(mut v, PAD + 16.0, 53.0, w - 32.0, s.doc.looks[0].short, 12.5, p.ink(MUTED), 2u64)
+    let blank = Sheet { at: ui.Rect.new(0.0, 0.0, 0.0, 0.0), light: false }
+    let short = blank.words(mut v, 0.0, 0.0, w - 32.0, s.doc.looks[0].short, 12.5, blank.ink(MUTED), 2u64)
+    // The capitals start 5 under the first line's `y`, and the last line ends 38 plus the short text under it.
+    let y = (at.h - 43.0 - short) * 0.5
+    p.label(PAD + 16.0, y, 300.0, if s.reviewed(.Look { i: 0 }) { "Look here first - reviewed" } else { "Look here first" }, plain(11.5), p.ink(MUTED))
+    p.label(PAD + 16.0, y + 16.0, w - 32.0, fit(mut v, s.doc.looks[0].title, strong(19.0), w - 32.0, false), strong(19.0), p.ink(TEXT))
+    let _ = p.words(mut v, PAD + 16.0, y + 44.0, w - 32.0, s.doc.looks[0].short, 12.5, p.ink(MUTED), 2u64)
     let x = PAD + w + 14.0
     let sw = wide - w - 14.0
     let each = (at.h - 6.0 * (n.to_f32() - 2.0)) / std.num.max<f32>(n.to_f32() - 1.0, 1.0)
@@ -141,8 +145,8 @@ priv fn State.draw_looks(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
         p.panel(x, y, sw, each, if on { SELECTED } else if s.hover == act { HOVER } else { PANEL }, if on { MUTED } else { RULE }, 1.0)
         p.click(x, y, sw, each, act)
         let room = sw - 24.0 - if done { 70.0 } else { 0.0 }
-        p.label(x + 12.0, y + each * 0.5 - 9.0, room, fit(mut v, s.doc.looks[i].title, plain(13.0), room, false), plain(13.0), p.ink(TEXT))
-        if done { p.label(x, y + each * 0.5 - 8.0, sw - 12.0, "Reviewed", ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), p.ink(MUTED)) }
+        p.within(x + 12.0, y, room, each, fit(mut v, s.doc.looks[i].title, plain(13.0), room, false), plain(13.0), p.ink(TEXT))
+        if done { p.within(x, y, sw - 12.0, each, "Reviewed", ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), p.ink(MUTED)) }
     }
     p
 }
@@ -173,17 +177,17 @@ priv fn State.draw_legend(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect) ->
     if !kinds.is_empty() {
         let about = "${if s.mode == .Types { many(std.num.max<u64>(l, n), "member") } else { "$l removed, $n added" }}. ${std.text.join(kinds, ", ")}"
         title = fit(mut v, title, strong(12.0), at.w - PAD * 2.0 - 12.0 - v.measure_text(about, plain(12.0)), false)
-        p.label(x, 9.0, at.w, title, strong(12.0), p.ink(TEXT))
+        p.within(x, 4.0, at.w, 26.0, title, strong(12.0), p.ink(TEXT))
         x += v.measure_text(title, strong(12.0)) + 12.0
-        p.label(x, 9.0, at.w, about, plain(12.0), p.ink(MUTED))
+        p.within(x, 4.0, at.w, 26.0, about, plain(12.0), p.ink(MUTED))
         return p
     }
     for k in 0..6u64 {
         let used = false
         for r in m.ribs { if r.part.kind == k { used = true } }
         if !used { continue }
-        p.tiles.push(Tile { at: ui.Rect.new(x, 13.0, 9.0, 9.0), fill: p.hue(k), radius: 2.0, edge_color: p.hue(k) })
-        p.label(x + 14.0, 9.0, 200.0, KINDS[k], plain(12.0), p.ink(MUTED))
+        p.tiles.push(Tile { at: ui.Rect.new(x, 12.5, 9.0, 9.0), fill: p.hue(k), radius: 2.0, edge_color: p.hue(k) })
+        p.within(x + 14.0, 4.0, 200.0, 26.0, KINDS[k], plain(12.0), p.ink(MUTED))
         x += v.measure_text(KINDS[k], plain(12.0)) + 30.0
     }
     if s.mode == .Types { return p }
@@ -201,7 +205,7 @@ priv fn State.draw_legend(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect) ->
         let _ = p.button(mut v, rx, 4.0, name, .Go { to: t }, s.hover, s.current() == .Some(t))
         rx -= 6.0
     }
-    if !links.is_empty() && rx > x + 80.0 { p.label(rx - 74.0, 9.0, 80.0, "Not drawn", plain(12.0), p.ink(MUTED)) }
+    if !links.is_empty() && rx > x + 80.0 { p.within(rx - 74.0, 4.0, 80.0, 26.0, "Not drawn", plain(12.0), p.ink(MUTED)) }
     p
 }
 
@@ -249,7 +253,7 @@ priv fn State.draw_bar(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
     if s.at + 1 < s.visits.len() { left += p.button(mut v, left, 6.0, ">", .Forward, s.hover, false) + 6.0 }
     if left > PAD { left += 6.0 }
     let room = std.num.max<f32>(x - left - 12.0, 60.0)
-    p.label(left, 6.0, room + 10.0, fit(mut v, s.title(t), strong(17.0), room, false), strong(17.0), p.ink(TEXT))
+    p.within(left, 6.0, room + 10.0, 26.0, fit(mut v, s.title(t), strong(17.0), room, false), strong(17.0), p.ink(TEXT))
     p
 }
 
@@ -258,20 +262,20 @@ priv fn State.draw_foot(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
     p.tile(0.0, 0.0, at.w, at.h, p.ink(PANEL))
     let keys = "] next   [ previous   r reviewed   k keep   c copy   t theme   esc close"
     let kw = v.measure_text(keys, plain(11.5))
-    p.label(at.w - PAD - kw, 6.0, kw + 10.0, keys, plain(11.5), p.ink(MUTED))
+    p.within(at.w - PAD - kw, 0.0, kw + 10.0, at.h, keys, plain(11.5), p.ink(MUTED))
     let x = PAD
     if s.kept.is_empty() { return p }
-    p.label(x, 6.0, 60.0, "Kept", plain(11.5), p.ink(MUTED))
+    p.within(x, 0.0, 60.0, at.h, "Kept", plain(11.5), p.ink(MUTED))
     x += 40.0
     for i in 0..s.kept.len() {
         let name = fit(mut v, s.title(s.kept[i]), plain(12.0), 190.0, false)
         let w = v.measure_text(name, plain(12.0))
         if x + w + 40.0 > at.w - PAD - kw { break }
         let act = Act.Go { to: s.kept[i] }
-        p.label(x, 5.0, w + 6.0, name, plain(12.0), p.ink(if s.hover == act || s.current() == .Some(s.kept[i]) { TEXT } else { ACCENT }))
+        p.within(x, 0.0, w + 6.0, at.h, name, plain(12.0), p.ink(if s.hover == act || s.current() == .Some(s.kept[i]) { TEXT } else { ACCENT }))
         p.click(x - 4.0, 0.0, w + 8.0, at.h, act)
         let drop = Act.Drop { i }
-        p.label(x + w + 8.0, 5.0, 14.0, "x", plain(11.5), p.ink(if s.hover == drop { TEXT } else { MUTED }))
+        p.within(x + w + 8.0, 0.0, 14.0, at.h, "x", plain(11.5), p.ink(if s.hover == drop { TEXT } else { MUTED }))
         p.click(x + w + 4.0, 0.0, 16.0, at.h, drop)
         x += w + 34.0
     }

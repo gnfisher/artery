@@ -39,7 +39,8 @@ pub fn mono(size: f32) -> ui.Font { ui.Font.sized(size, ui.FACE_MONO) }
 @derive(Copy)
 pub struct Tile { at: ui.Rect, fill: ui.Color, radius: f32 = 0.0, edge: f32 = 0.0, edge_color: ui.Color }
 
-pub struct Label { at: ui.Rect, text: str, color: ui.Color, font: ui.Font }
+/// `mid` centers the text in `at` by its capitals, which is where the eye puts the middle.
+pub struct Label { at: ui.Rect, text: str, color: ui.Color, font: ui.Font, mid: bool = false }
 
 /// The end where a ribbon fades to nothing.
 @derive(Copy, Eq)
@@ -112,6 +113,11 @@ pub fn Sheet.panel(mut p: Sheet, x: f32, y: f32, w: f32, h: f32, fill: Tone, edg
 pub fn Sheet.label(mut p: Sheet, x: f32, y: f32, w: f32, text: str, font: ui.Font, color: ui.Color) {
     let h = font.effective_pt() * 1.5
     if p.sees(y, h) && !text.is_empty() { p.labels.push(Label { at: ui.Rect.new(x, y, w, h), text: text.clone(), color, font }) }
+}
+
+/// One line of text in the middle of a box, row or ribbon.
+pub fn Sheet.within(mut p: Sheet, x: f32, y: f32, w: f32, h: f32, text: str, font: ui.Font, color: ui.Color) {
+    if p.sees(y, h) && !text.is_empty() { p.labels.push(Label { at: ui.Rect.new(x, y, w, h), text: text.clone(), color, font, mid: true }) }
 }
 
 pub fn Sheet.click(mut p: Sheet, x: f32, y: f32, w: f32, h: f32, act: Act) {
@@ -208,12 +214,12 @@ pub fn Sheet.words(mut p: Sheet, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, wo
                 end = p.labels[p.labels.len() - 1].at.x - x
                 p.labels.truncate(p.labels.len() - 1)
             }
-            p.label(x + end, y + (max_lines - 1).to_f32() * step, dots + 4.0, "...", plain(size), color)
+            p.within(x + end, y + (max_lines - 1).to_f32() * step, dots + 4.0, size * 1.45, "...", plain(size), color)
             return max_lines.to_f32() * step
         }
         let ty = y + line.to_f32() * step
         if word.look == 1 { p.tile(x + at - 2.0, ty, wide + 4.0, size * 1.45, p.ink(SELECTED)) }
-        p.label(x + at, ty, wide + 4.0, text, font, if word.look == 0 { color } else { p.ink(TEXT) })
+        p.within(x + at, ty, wide + 4.0, size * 1.45, text, font, if word.look == 0 { color } else { p.ink(TEXT) })
         at += wide
     }
     (line + 1).to_f32() * step
@@ -223,7 +229,7 @@ pub fn Sheet.button(mut p: Sheet, mut v: ui.View<Msg>, x: f32, y: f32, text: str
     let w = v.measure_text(text, plain(12.0)) + 20.0
     let fill = if on { SELECTED } else if hover == act { HOVER } else { PANEL }
     p.panel(x, y, w, 26.0, fill, if on { MUTED } else { RULE }, 1.0)
-    p.label(x + 10.0, y + 5.0, w, text, plain(12.0), p.ink(if on || hover == act { TEXT } else { MUTED }))
+    p.within(x + 10.0, y, w, 26.0, text, plain(12.0), p.ink(if on || hover == act { TEXT } else { MUTED }))
     p.click(x, y, w, 26.0, act)
     w
 }
@@ -253,7 +259,7 @@ pub fn Sheet.paint(p: Sheet, mut v: ui.View<Msg>, name: str) {
         }
         // A box's triangles are drawn over its own text, so text needs a later box.
         v.stack("$name text", ui.Box { w: .Fixed(p.at.w), h: .Fixed(std.num.max<f32>(p.at.h, 0.0)) }) { mut v =>
-            for t in p.labels { let _ = v.paint_text(t.text, ui.PaintText { at: t.at, color: t.color, font: t.font }) }
+            for t in p.labels { let _ = v.paint_text(t.text, ui.PaintText { at: t.at, color: t.color, font: t.font, trim_cap: t.mid }) }
         }
     }
 }
