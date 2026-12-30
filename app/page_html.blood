@@ -123,22 +123,30 @@ function draw(){
  const pull=o=>{const c=o.q.filter(q=>q.A);return c.length?c.reduce((n,q)=>n+q.A.i*(q.r+1),0)/c.reduce((n,q)=>n+q.r+1,0):1e6};
  const right=[...R.values()].sort((x,y)=>pull(x)-pull(y)||y.v-x.v);right.forEach((o,i)=>o.i=i);
  const room=Math.floor((x2-x1)*.56/6.6),names=[...left,...right].map(o=>base(o.k)),slot=32,gap=8,small=2.5,H0=Math.max(170,Math.min(320,innerHeight*.27)),rows=Math.max(left.length,right.length);
- const sum=X=>X.reduce((n,o)=>n+o.v,0),u=Math.min(mode==='types'?14:3,Math.max(.02,(Math.max(H0,rows*(slot+gap))-rows*gap)/Math.max(1,sum(left),sum(right))));
- const place=(X,side,other)=>{let y=4;X.forEach(o=>{o.y=y;let h=0;o.q.sort((a,b)=>(a[other]?a[other].i:1e6)-(b[other]?b[other].i:1e6)||DRAWN.indexOf(a.k)-DRAWN.indexOf(b.k));
-  o.q.forEach(q=>{const n=side==='A'?q.l:q.r,t=Math.max(small,n*u);q['y'+side]=y+h;q['h'+side]=t;h+=t+1});o.h=h-1;y+=Math.max(o.h,slot)+gap});return y};
- const H=Math.max(place(left,'A','B'),place(right,'B','A'),40);
+ const sum=X=>X.reduce((n,o)=>n+o.v,0),u=Math.min(mode==='types'?14:3,Math.max(.02,(Math.max(H0,rows*(slot+gap))-rows*gap)/Math.max(1,sum(left),sum(right),Q.reduce((n,q)=>q.A&&q.B?n:n+(q.A?q.l:q.r),0))));
+ // Both columns are stacked together, always the higher one next, so that code with nothing on the other side
+ // never has the same height on the left as on the right.
+ const order=(X,other)=>X.flatMap(o=>o.q.sort((a,b)=>(a[other]?a[other].i:1e6)-(b[other]?b[other].i:1e6)||DRAWN.indexOf(a.k)-DRAWN.indexOf(b.k)));
+ const place=()=>{const C=[order(left,'B'),order(right,'A')],S=['A','B'],y=[4,4],clear=[0,0],next=[0,0],apart=3;
+  while(next[0]<C[0].length||next[1]<C[1].length){
+   const c=next[1]>=C[1].length||next[0]<C[0].length&&y[0]<=y[1]?0:1,d=S[c],q=C[c][next[c]],o=q[d],band=!q.A||!q.B,first=o.q[0]===q,min=clear[1-c]+apart;
+   if(first||!q.gap)q.gap=1;
+   if(band&&y[c]<min){if(!first)q.gap=min-y[c]+1;y[c]=min;continue}
+   const t=Math.max(small,(c?q.r:q.l)*u);q['y'+d]=y[c];q['h'+d]=t;if(first)o.y=y[c];o.h=y[c]+t-o.y;y[c]+=t;if(band)clear[c]=y[c];y[c]++;next[c]++;
+   if(o.q[o.q.length-1]===q)y[c]=Math.max(y[c]-1,o.y+slot)+gap}
+  return Math.max(...y)};
+ const H=Math.max(place(),40);
  s.setAttribute('viewBox',`0 0 ${W} ${H}`);s.style.height=H+'px';
  const c=cur(),hi=new Set((V[c]||{}).lit||[]),lit=q=>q.p.id===c||q.ids.some(i=>hi.has(i));
  s.classList.toggle('has',!!c&&Q.some(lit));
  const most=Math.floor((x2-x1)*.36/6.6),tip=q=>`${E(q.n)} - ${KN[q.k]}${mode==='types'?'':`, ${count(I[q.ids[0]])}`}`;
- const half=q=>Q.some(z=>q.B?z.A&&!z.B&&z.yA<q.yB+q.hB&&q.yB<z.yA+z.hA:z.B&&!z.A&&z.yB<q.yA+q.hA&&q.yA<z.yB+z.hB);
  let h='',nodes='';
  F.sort((x,y)=>!!(x.a&&x.b)-!!(y.a&&y.b)).forEach(p=>{h+=`<g class="p" data-go="${E(p.id)}" tabindex="0" role="button" aria-label="${E(V[p.id].t)}">`;const tags=[];
   p.parts.forEach(q=>{let d;const m=(x1+x2)/2,a=x1+6,b=x2-6;
    if(q.A&&q.B)d=`M${a},${q.yA}C${m},${q.yA} ${m},${q.yB} ${b},${q.yB}V${q.yB+q.hB}C${m},${q.yB+q.hB} ${m},${q.yA+q.hA} ${a},${q.yA+q.hA}Z`;
    else if(q.A||q.B){
     const old=!q.B,y=old?q.yA:q.yB,t=old?q.hA:q.hB,x=old?x1:x2-4,c=`${q.k} ${lit(q)?'lit':''} ${done.has(p.id)?'done':''}`,named=t>=14&&!narrow,n=q.n.length>most?q.n.slice(0,most-3)+'...':q.n;
-    h+=`<g><title>${tip(q)}</title><rect x="${old?x1:m}" y="${y}" width="${m-x1}" height="${t}" fill="transparent"/><rect x="${x}" y="${y-1}" width="4" height="${t+1}" fill="var(--bg)"/><rect class="rib mark ${c}" x="${x}" y="${y}" width="4" height="${t}"/><rect class="rib band ${c}" x="${half(q)&&!old?m:a}" y="${y}" width="${half(q)?m-a:b-a}" height="${t}"/></g>`;
+    h+=`<g><title>${tip(q)}</title><rect x="${old?x1:m}" y="${y}" width="${m-x1}" height="${t}" fill="transparent"/><rect x="${x}" y="${y-q.gap}" width="4" height="${t+q.gap}" fill="var(--bg)"/>${q.gap>2?`<rect class="bar" x="${x+1.5}" y="${y-q.gap}" width="1" height="${q.gap}"/>`:''}<rect class="rib mark ${c}" x="${x}" y="${y}" width="4" height="${t}"/><rect class="rib band ${c}" x="${a}" y="${y}" width="${b-a}" height="${t}"/></g>`;
     if(named)tags.push([y+t/2+4,n,old]);return}else return;
    h+=`<path class="rib ${q.k} ${lit(q)?'lit':''} ${done.has(p.id)?'done':''}" d="${d}"><title>${tip(q)}</title></path>`;
    if(q.hB>=14&&!narrow)tags.push([q.yB+q.hB/2+4,q.n.length>room?q.n.slice(0,room-3)+'...':q.n])});

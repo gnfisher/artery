@@ -54,14 +54,6 @@ pub fn write_layout(dir: str, l: Layout) needs { std.sys.Fs } {
     let _ = std.sys.Fs.write_atomic(layout_path(dir), std.bytes.of_str(std.json.encode(l)).view_of()) ?? return
 }
 
-priv fn cursor(s: State) -> ui.PointerCursor {
-    match if s.grab == .None { s.hover } else { s.grab } {
-        .Shelf => .ResizeNS
-        .Split => .ResizeEW
-        _ => .Default
-    }
-}
-
 /// `show` waits to see `turn` here before it says the change is on screen.
 priv fn save(mut s: State, dir: str) needs { std.sys.Fs, std.sys.Stdio } {
     if !s.dirty { return }
@@ -81,54 +73,6 @@ priv fn visit(url: str) needs { std.sys.Process, std.sys.Stdio } {
         std.sys.Stdio.eprintln("artery: could not open $url")
         return
     }
-}
-
-priv fn window(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, ui.WindowHost } {
-    let seen = stamp(dir)
-    let .Some(doc) = try_load(dir) else {
-        std.sys.Stdio.eprintln("artery: could not read $dir/view.json")
-        return 1u8
-    }
-    let s = State.open(move doc)
-    for k in ticked(dir) { let _ = s.done.insert(k.clone()) }
-    s.layout = read_layout(dir)
-    let kept = s.layout
-    let r = ui.app.Runner.open<ui.app.Main, Msg>()
-    defer r.close()
-    // `next` returns at least this often, which is how soon new data is noticed. It does not redraw by itself.
-    r.set_idle_wait_ms(300)
-    while r.next(
-        mut s,
-        { s, mut sh =>
-            sh.window_with(ui.app.MAIN, s.doc.title, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1440.0, h: 920.0 }, min: .Some(ui.Size { w: 900.0, h: 560.0 }), toolbar: ui.app.Toolbar.Unified {} } })
-        },
-        { _w, s, mut v => draw(s, mut v) },
-        { mut s, move m, mut _cmds => on(mut s, m) },
-    ) {
-        if r.has_open_error(ui.app.MAIN) {
-            std.sys.Stdio.eprintln("artery: macOS would not open a window. Artery needs a signed-in desktop.")
-            return 4u8
-        }
-        if s.refresh(dir, mut seen) { r.invalidate_all() }
-        if !s.copy.is_empty() {
-            s.copied = ui.engine.host_clipboard_write(r.window_handle(ui.app.MAIN), s.copy)
-            s.copy = ""
-            r.invalidate_all()
-        }
-        if !s.visit.is_empty() {
-            visit(s.visit)
-            s.visit = ""
-        }
-        let shape = cursor(s)
-        r.with_window(ui.app.MAIN) { mut w => let _ = w.set_cursor(shape) }
-        if s.grab == .None && s.layout != kept {
-            write_layout(dir, s.layout)
-            kept = s.layout
-        }
-        save(mut s, dir)
-    }
-    save(mut s, dir)
-    0u8
 }
 
 /// Take in `view.json` if it was replaced. Bad data leaves what is on screen alone.
@@ -181,7 +125,7 @@ priv fn option(mut args: Vec<str>, name: str) -> Option<str> {
     value
 }
 
-priv fn hold(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, ui.WindowHost } {
+priv fn hold(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, ui.WindowHost, LiveSym } {
     // The file is `.window.lock`. `show` and `looking` take it for an instant to see whether a window is open.
     let lock = std.sys.Fs.lock_path_within(std.path.join(dir, "window"), std.time.millis(1500)) ?? {
         std.sys.Stdio.eprintln("artery: a window is already open for $dir")
@@ -202,7 +146,7 @@ priv fn failed(e: diff.Stop) -> u8 needs { std.sys.Stdio } {
     1u8
 }
 
-priv fn obey(mut args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, ui.WindowHost } fails { diff.Stop } {
+priv fn obey(mut args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, ui.WindowHost, LiveSym } fails { diff.Stop } {
     if args.is_empty() { return usage() }
     let verb = args.remove(0) ?? ""
     let repo = if verb == "start" { option(mut args, "--repo") ?? "." } else { "" }
@@ -227,7 +171,7 @@ priv fn obey(mut args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost } {
+    provide { std.sys.Host, ui.WindowHost, LiveSym } {
         let args = std.os.args()
         obey(mut args) catch { e => failed(e) }
     }

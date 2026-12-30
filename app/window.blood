@@ -1,0 +1,127 @@
+/// The window. macOS holds the program inside its own loop while the reader drags a window edge, so the only way to
+/// draw at each new size is from the callback it makes there. That is why this loop is not `ui.app.Runner`: its
+/// callback moves the boxes it already has, and ours are all placed by hand for one size.
+namespace artery
+
+/// Lent to `live_resize` through a `std.hot` box for as long as each poll lasts.
+struct Live {
+    sh: ui.Window
+    scene: ui.Scene<Msg>
+    s: State
+}
+
+priv extern service LiveSym {
+    @c_symbol("artery_live_resize")
+    fn callback() -> std.ffi.CFn<ui.LiveEventCAbi>
+}
+
+/// 1 says the event is dealt with. 0 leaves it for the next `Live.wait`.
+@c_fn("artery_live_resize")
+pub fn live_resize(_host: u64, ev: ui.engine.HostEvent, box: u64) -> u64 needs { ui.WindowHost } {
+    if box == 0 || ev.kind != ui.engine.EV_RESIZE { return 0u64 }
+    let l = std.hot.box_take<Live>(box)
+    let _ = l.take(ev)
+    l.step()
+    std.hot.box_put<Live>(box, move l)
+    1u64
+}
+
+fn Live.open(move s: State, mode: ui.SurfaceMode) -> Live needs { ui.WindowHost } {
+    let w: f32 = 1440.0
+    let h: f32 = 920.0
+    Live { sh: ui.Window.open(w, h, s.doc.title, .Dark, mode), scene: ui.Scene.open<Msg>(256, w, h), s: move s }
+}
+
+/// Draws if anything changed, and puts it on screen.
+fn Live.step(mut l: Live) needs { ui.WindowHost } {
+    let kind = l.scene.step_host_with(l.s, mut l.sh) { s, mut v => draw(s, mut v) }
+    let active = l.scene.wants_frame()
+    if !(kind is .Idle) || l.sh.has_pending_submit() || l.sh.needs_active_disarm(active) {
+        let _ = l.sh.present(mut l.scene, kind, active)
+    }
+}
+
+/// False when the window should close.
+priv fn Live.take(mut l: Live, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    l.sh.route_event_with(ev, mut l.scene, mut l.s, { s, mut v => draw(s, mut v) }, { mut s, move m, move cmds =>
+        on(mut s, m)
+        cmds
+    })
+}
+
+/// Waits up to `wait_ms` for events and takes them in. False when the window should close.
+fn Live.wait(move l: Live, wait_ms: u64) -> (Live, bool) needs { ui.WindowHost, LiveSym } {
+    let evs = std.buf.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let host = l.sh.host_handle()
+    let box = std.hot.box_new<Live>(move l)
+    let n = ui.poll_live(host, wait_ms, mut std.buf.slice_mut<ui.engine.HostEvent>(mut evs, 0, 64), LiveSym.callback(), box)
+    let back = std.hot.box_into_inner<Live>(box)
+    for i in 0..n { if !back.take(evs.get(i)) { return (move back, false) } }
+    (move back, true)
+}
+
+priv fn cursor(s: State) -> ui.PointerCursor {
+    match if s.grab == .None { s.hover } else { s.grab } {
+        .Shelf => .ResizeNS
+        .Split => .ResizeEW
+        _ => .Default
+    }
+}
+
+priv fn window(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, ui.WindowHost, LiveSym } {
+    let seen = stamp(dir)
+    let .Some(doc) = try_load(dir) else {
+        std.sys.Stdio.eprintln("artery: could not read $dir/view.json")
+        return 1u8
+    }
+    let s = State.open(move doc)
+    for k in ticked(dir) { let _ = s.done.insert(k.clone()) }
+    s.layout = read_layout(dir)
+    let kept = s.layout
+    let title = s.doc.title.clone()
+    // Shown once the first drawing is on its way to the screen, so it never opens blank.
+    let l = Live.open(move s, .Standard { start_hidden: true, unified_toolbar: true, min_w_pt: 900.0, min_h_pt: 560.0 })
+    if !l.sh.is_open() {
+        std.sys.Stdio.eprintln("artery: macOS would not open a window. Artery needs a signed-in desktop.")
+        return 4u8
+    }
+    l.step()
+    let shown = false
+    let open = true
+    while open {
+        if !shown && !l.sh.has_pending_submit() {
+            l.sh.set_visible(true)
+            shown = true
+        }
+        // At most this long until new data is noticed.
+        let wait: u64 = if l.sh.has_pending_submit() { 0 } else if l.scene.wants_frame() { 16 } else { 300 }
+        let (next, more) = Live.wait(move l, wait)
+        l = move next
+        open = more
+        if l.s.refresh(dir, mut seen) {
+            l.scene.invalidate()
+            if l.s.doc.title != title {
+                title = l.s.doc.title.clone()
+                let _ = l.sh.set_title(title)
+            }
+        }
+        if !l.s.copy.is_empty() {
+            l.s.copied = ui.engine.host_clipboard_write(l.sh.host_handle(), l.s.copy)
+            l.s.copy = ""
+            l.scene.invalidate()
+        }
+        if !l.s.visit.is_empty() {
+            visit(l.s.visit)
+            l.s.visit = ""
+        }
+        if open { l.step() }
+        let _ = l.sh.set_cursor(cursor(l.s))
+        if l.s.grab == .None && l.s.layout != kept {
+            write_layout(dir, l.s.layout)
+            kept = l.s.layout
+        }
+        save(mut l.s, dir)
+    }
+    l.sh.close()
+    0u8
+}

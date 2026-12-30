@@ -131,26 +131,6 @@ test "clicking a ribbon opens it and the wheel scrolls its code" {
     assert s.scroll() == 90.0
 }
 
-test "new and deleted code at the same height each open from their own half of the map" {
-    let d = sample()
-    d.items[0].kind = NEW
-    d.items[0].old = 0
-    d.items[1].kind = GONE
-    d.items[1].new = 0
-    d.groups[0] = pair("", "b.go", 0, false)
-    d.groups[1] = pair("a.go", "", 1, false)
-    let s = State.open(move d)
-    let w = ui.Scene.open<Msg>(4096, 1200.0, 800.0)
-    let sh = ui.FakeShell {}
-    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    let y = TOP + 94.0 + 14.0 + 10.0
-    for (x, want) in [(650.0f32, "f:>b.go"), (550.0f32, "f:a.go>"), (930.0f32, "f:>b.go"), (270.0f32, "f:a.go>")] {
-        w.input_with(mut s, ui.Input.Down { x, y }, draw, press)
-        w.input_with(mut s, ui.Input.Up { x, y }, draw, press)
-        assert here(s) == want
-    }
-}
-
 test "looks that share a title are never confused, and one whose text changed is still found" {
     let d = sample()
     d.looks = [look("Same", 0), look("Same", 1)]
@@ -286,6 +266,50 @@ test "both dividers follow the pointer, stop at their limits and leave what is o
     assert here(s) == "f:a.go>b.go"
 }
 
+priv fn bands_apart(m: Map) -> bool {
+    for r in m.ribs {
+        for q in m.ribs {
+            if r.b is .None && q.a is .None && q.by < r.ay + r.ah && r.ay < q.by + q.bh { return false }
+        }
+    }
+    true
+}
+
+test "deleted code never has the same height as new code" {
+    let d = sample()
+    d.items[0].kind = NEW
+    d.items[0].was = 0
+    d.items[1].kind = GONE
+    d.items[1].now = 0
+    d.groups[0] = pair("", "b.go", 0, false)
+    d.groups[1] = pair("a.go", "", 1, false)
+    let s = State.open(move d)
+    for room in [40.0f32, 150.0, 420.0] {
+        s.layout.map = room
+        assert bands_apart(s.map(room))
+    }
+}
+
+test "several deleted and new parts of one file take turns and keep their order" {
+    let d = sample()
+    d.items = [item(0, "gone1", GONE), item(1, "new1", NEW), item(2, "gone2", GONE), item(3, "new2", NEW)]
+    for (i, was, now) in [(0u64, 58u64, 0u64), (1, 0, 58), (2, 20, 0), (3, 0, 5)] {
+        d.items[i].was = was
+        d.items[i].now = now
+    }
+    d.looks = []
+    d.groups = [pair("a.go", "", 0, false), pair("", "a.go", 1, false)]
+    d.groups[0].items = [0, 2]
+    d.groups[1].items = [1, 3]
+    let s = State.open(move d)
+    let m = s.map(300.0)
+    assert m.ribs.len() == 4
+    assert bands_apart(m)
+    assert m.h <= 300.0 && m.h > 280.0
+    for n in m.old { for k in n.ribs { assert m.ribs[k].ay >= n.y && m.ribs[k].ay + m.ribs[k].ah <= n.y + n.h + 0.01 } }
+    for n in m.new { for k in n.ribs { assert m.ribs[k].by >= n.y && m.ribs[k].by + m.ribs[k].bh <= n.y + n.h + 0.01 } }
+}
+
 test "the map fits the height it is given" {
     let s = State.open(sample())
     for room in [150.0f32, 260.0, 420.0] {
@@ -348,4 +372,21 @@ test "one of two moves between the same files opens by itself, and scrolling sta
     assert s.scroll() == 620.0
     s.go(.Group { i: 0 })
     assert s.lit_now() == [0u64, 1u64]
+}
+
+test "a new window size is drawn from inside the callback, before any event is handed back" {
+    provide { ui.WindowHost, LiveSym } {
+        if ui.host_capabilities().is_empty() { return }
+        let l = Live.open(State.open(sample()), ui.SurfaceMode.Headless {})
+        l.step()
+        let before = l.sh.core.presented
+        assert l.sh.post_event(ui.engine.EV_RESIZE, 0u32, 1000 * 16, 700 * 16)
+        let (back, open) = Live.wait(move l, 0)
+        assert open
+        assert back.sh.core.presented == before + 1
+        assert back.scene.slab.v.vw == 1000.0 && back.scene.slab.v.vh == 700.0
+        let .Some(foot) = back.scene.rect_of(ui.key("root").child("all").child("sheet7")) else { assert false; return }
+        assert foot.w == 1000.0 && foot.y + foot.h == 700.0
+        back.sh.close()
+    }
 }

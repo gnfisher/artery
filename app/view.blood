@@ -296,9 +296,9 @@ priv fn bind(mut v: ui.View<Msg>, page: f32, from: f32, max: f32, side: f32) {
 }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let vp = v.vp()
-    let w = std.num.max<f32>(vp.w, 400.0)
-    let h = std.num.max<f32>(vp.h, 300.0)
+    // Unlike `v.vp()`, these have a new window size draw again.
+    let w = std.num.max<f32>(v.width(), 400.0)
+    let h = std.num.max<f32>(v.height(), 300.0)
     let looks_h: f32 = if s.doc.looks.is_empty() { 0.0 } else { 94.0 }
     let map_top = TOP + looks_h + 14.0
     let most_map = std.num.max<f32>(h - FOOT - LEAST_BODY - BAR - SHELF - LEGEND - map_top, LEAST_MAP)
