@@ -7,6 +7,7 @@ pub const PANEL: u32 = 0x191919u32
 pub const HOVER: u32 = 0x222222u32
 pub const SELECTED: u32 = 0x2a2a2au32
 pub const RULE: u32 = 0x3a3a3au32
+pub const GRIP_INK: u32 = 0x5a5a5au32
 pub const MUTED: u32 = 0xb4b4b4u32
 pub const TEXT: u32 = 0xeeeeeeu32
 pub const ACCENT: u32 = 0x70b8ffu32
@@ -39,8 +40,8 @@ pub struct Sheet {
     hits: Vec<Hit> = []
     /// Height of everything on it, seen or not.
     full: f32 = 0.0
-    /// Longest code line in view, in characters.
-    widest: u64 = 0u64
+    /// How far the longest code line in view runs past its card, in points.
+    over: f32 = 0.0
 }
 
 priv fn ease(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }

@@ -100,6 +100,25 @@ pub enum Act {
     Copy
     Site
     Source { item: u64, quiet: bool, block: u64, new: bool }
+    /// The divider under the map.
+    Shelf
+    /// The gap between before and after.
+    Split
+}
+
+/// How the reader divided the window. Kept for the next one.
+@derive(Copy, Eq, std.Json)
+pub struct Layout {
+    /// Height of the map in points. 0 lets the window decide.
+    map: f32 = 0.0
+    /// Share of the width that goes to the code before the change.
+    split: f32 = 0.5
+}
+
+/// Width of the left card when `room` is shared by two. Neither gets too narrow to read.
+pub fn Layout.left(l: Layout, room: f32) -> f32 {
+    let least = std.num.min<f32>(LEAST_CARD, room * 0.5)
+    std.num.clamp(room * l.split, least, room - least)
 }
 
 /// Lines of one kind going from one file or type to another. `old` or `new` is 0 at a missing end.
@@ -111,6 +130,7 @@ pub struct Flow { target: Target, old: str, new: str, parts: Vec<Part> }
 @derive(Copy)
 pub struct Visit { target: Target, y: f32 }
 
+pub const LEAST_CARD: f32 = 240.0
 pub const MAX_DRAWN: u64 = 12u64
 pub const MAX_KEPT: u64 = 5u64
 
@@ -129,6 +149,10 @@ pub struct State {
     /// Folds that were clicked open.
     unfolded: std.Set<u64>
     hover: Act = .None
+    layout: Layout = Layout {}
+    /// The divider being dragged, and how far from its edge the pointer took hold.
+    grab: Act = .None
+    grip: f32 = 0.0
     map_y: f32 = 0.0
     /// The map scrolls by itself to show what is open, until the reader scrolls it.
     follow: bool = true
@@ -645,5 +669,7 @@ pub fn State.act(mut s: State, a: Act) {
             if new { if b.new is .Some(x) { url = x.url.clone() } } else { if b.old is .Some(x) { url = x.url.clone() } }
             s.visit = move url
         }
+        .Shelf => {}
+        .Split => {}
     }
 }

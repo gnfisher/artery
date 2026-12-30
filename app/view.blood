@@ -1,11 +1,16 @@
 /// The whole window, and what the mouse and keys do.
 namespace artery
 
-const TOP: f32 = 46.0
-const BAR: f32 = 44.0
+const TOP: f32 = 52.0
+/// The Mac's close, minimize and zoom buttons end at 79.
+const TITLE_X: f32 = 96.0
+const BAR: f32 = 38.0
+const SHELF: f32 = 12.0
 const LEGEND: f32 = 34.0
 const FOOT: f32 = 28.0
 const PAD: f32 = 20.0
+const LEAST_MAP: f32 = 80.0
+const LEAST_BODY: f32 = 120.0
 
 @derive(Copy, Eq)
 pub enum Msg {
@@ -16,6 +21,12 @@ pub enum Msg {
     /// `from` is where the map was drawn, which differs from `map_y` when it moved to show something.
     Map { dy: f32, from: f32, max: f32 }
     Detail { dy: f32, dx: f32, max: f32, side: f32 }
+    /// `off` is how far the pointer is from the divider it took hold of.
+    Grab { act: Act, off: f32 }
+    /// The new height or share for the divider being dragged.
+    Drag { to: f32 }
+    Release
+    Reset { act: Act }
     Close
 }
 
@@ -39,6 +50,24 @@ pub fn on(mut s: State, m: Msg) {
                 s.side = std.num.clamp(s.side + dx, 0.0, side)
             }
         }
+        .Grab { act, off } => {
+            s.grab = act
+            s.grip = off
+        }
+        .Drag { to } => match s.grab {
+            .Shelf => s.layout.map = to
+            .Split => s.layout.split = to
+            _ => {}
+        }
+        .Release => s.grab = .None
+        .Reset { act } => {
+            s.grab = .None
+            match act {
+                .Shelf => s.layout.map = 0.0
+                .Split => s.layout.split = 0.5
+                _ => {}
+            }
+        }
         .Close => {}
     }
 }
@@ -53,27 +82,27 @@ priv fn State.draw_top(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
             let m = modes[modes.len() - 1 - i]
             let name = match m { .Files => "Files", .Types => "Types", .Tests => "Tests" }
             x -= v.measure_text(name, plain(12.0)) + 20.0
-            let _ = p.button(mut v, x, 10.0, name, .Mode { to: m }, s.hover, s.mode == m)
+            let _ = p.button(mut v, x, 13.0, name, .Mode { to: m }, s.hover, s.mode == m)
             x -= 6.0
         }
     }
     let (n, of) = s.progress()
     let progress = "$n of $of reviewed"
     x -= v.measure_text(progress, plain(12.0)) + 14.0
-    p.label(x, 15.0, 200.0, progress, plain(12.0), ink(MUTED))
+    p.label(x, 18.0, 200.0, progress, plain(12.0), ink(MUTED))
     let facts = "${s.doc.removed} removed, ${s.doc.added} added in ${many(s.doc.files, "file")}"
     let fw = v.measure_text(facts, plain(12.0))
     let lw = if s.doc.link.is_empty() { 0.0 } else { v.measure_text(s.doc.link, plain(12.0)) + 12.0 }
-    let room = std.num.max<f32>(x - PAD - fw - lw - 40.0, 120.0)
+    let room = std.num.max<f32>(x - TITLE_X - fw - lw - 40.0, 120.0)
     let title = fit(mut v, s.doc.title, strong(15.0), room, false)
-    p.label(PAD, 12.0, room + 20.0, title, strong(15.0), ink(TEXT))
-    let fx = PAD + v.measure_text(title, strong(15.0)) + 16.0
+    p.label(TITLE_X, 15.0, room + 20.0, title, strong(15.0), ink(TEXT))
+    let fx = TITLE_X + v.measure_text(title, strong(15.0)) + 16.0
     if lw > 0.0 {
-        p.label(fx, 15.0, lw, s.doc.link, plain(12.0), ink(ACCENT))
-        p.click(fx - 4.0, 8.0, lw, 30.0, .Site)
+        p.label(fx, 18.0, lw, s.doc.link, plain(12.0), ink(ACCENT))
+        p.click(fx - 4.0, 11.0, lw, 30.0, .Site)
     }
     let last = if s.problem.is_empty() { facts } else { s.problem.clone() }
-    p.label(fx + lw, 15.0, x - fx - lw, last, plain(12.0), if s.problem.is_empty() { ink(MUTED) } else { hue(REWORK) })
+    p.label(fx + lw, 18.0, x - fx - lw, last, plain(12.0), if s.problem.is_empty() { ink(MUTED) } else { hue(REWORK) })
     p
 }
 
@@ -162,9 +191,20 @@ priv fn State.draw_legend(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect) ->
     p
 }
 
+/// The line between the map and the code, which can be dragged.
+priv fn State.draw_shelf(s: State, at: ui.Rect) -> Sheet {
+    let p = Sheet { at }
+    let on = s.grab == .Shelf || (s.grab == .None && s.hover == .Shelf)
+    let mid = at.h * 0.5
+    p.tile(0.0, mid, at.w, 1.0, ink(if on { GRIP_INK } else { RULE }))
+    let grip = ink(if on { TEXT } else { GRIP_INK })
+    p.tiles.push(Tile { at: ui.Rect.new(at.w * 0.5 - 15.0, mid - 1.5, 30.0, 4.0), fill: grip, radius: 2.0, edge_color: grip })
+    p.click(0.0, 0.0, at.w, at.h, .Shelf)
+    p
+}
+
 priv fn State.draw_bar(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
     let p = Sheet { at }
-    p.tile(0.0, 0.0, at.w, 1.0, ink(RULE))
     let .Some(t) = s.current() else { return p }
     let x = at.w - PAD
     let buttons: Vec<(Act, str, bool)> = []
@@ -173,15 +213,15 @@ priv fn State.draw_bar(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
     buttons.push((Act.Copy, if s.copied { "Copied" } else { "Copy for chat" }, false))
     for (act, name, on) in buttons {
         x -= v.measure_text(name, plain(12.0)) + 20.0
-        let _ = p.button(mut v, x, 9.0, name, act, s.hover, on)
+        let _ = p.button(mut v, x, 6.0, name, act, s.hover, on)
         x -= 6.0
     }
     let left = PAD
-    if s.at > 0 { left += p.button(mut v, left, 9.0, "<", .Back, s.hover, false) + 6.0 }
-    if s.at + 1 < s.visits.len() { left += p.button(mut v, left, 9.0, ">", .Forward, s.hover, false) + 6.0 }
+    if s.at > 0 { left += p.button(mut v, left, 6.0, "<", .Back, s.hover, false) + 6.0 }
+    if s.at + 1 < s.visits.len() { left += p.button(mut v, left, 6.0, ">", .Forward, s.hover, false) + 6.0 }
     if left > PAD { left += 6.0 }
     let room = std.num.max<f32>(x - left - 12.0, 60.0)
-    p.label(left, 9.0, room + 10.0, fit(mut v, s.title(t), strong(17.0), room, false), strong(17.0), ink(TEXT))
+    p.label(left, 6.0, room + 10.0, fit(mut v, s.title(t), strong(17.0), room, false), strong(17.0), ink(TEXT))
     p
 }
 
@@ -236,11 +276,15 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let w = std.num.max<f32>(vp.w, 400.0)
     let h = std.num.max<f32>(vp.h, 300.0)
     let looks_h: f32 = if s.doc.looks.is_empty() { 0.0 } else { 94.0 }
-    let m = s.map(std.num.clamp(h * 0.27, 150.0, 300.0))
     let map_top = TOP + looks_h + 14.0
-    let map_h = std.num.min<f32>(m.h, std.num.max<f32>(h * 0.36, 120.0))
+    let most_map = std.num.max<f32>(h - FOOT - LEAST_BODY - BAR - SHELF - LEGEND - map_top, LEAST_MAP)
+    let chosen = s.layout.map > 0.0
+    let want = std.num.clamp(if chosen { s.layout.map } else { std.num.max<f32>(h * 0.36, 120.0) }, LEAST_MAP, most_map)
+    let m = s.map(if chosen { want } else { std.num.clamp(h * 0.27, 150.0, 300.0) })
+    let map_h = if chosen { want } else { std.num.min<f32>(m.h, want) }
     let map_at = if s.follow { m.reveal(s.map_y, map_h) } else { std.num.clamp(s.map_y, 0.0, std.num.max<f32>(m.h - map_h, 0.0)) }
-    let bar_top = map_top + map_h + LEGEND + 6.0
+    let shelf_top = map_top + map_h + LEGEND
+    let bar_top = shelf_top + SHELF
     let body_top = bar_top + BAR
     let body_h = std.num.max<f32>(h - FOOT - body_top, 0.0)
 
@@ -249,6 +293,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     sheets.push(s.draw_looks(mut v, ui.Rect.new(0.0, TOP, w, looks_h)))
     sheets.push(s.draw_map(mut v, m, ui.Rect.new(0.0, map_top, w, map_h), map_at))
     sheets.push(s.draw_legend(mut v, m, ui.Rect.new(0.0, map_top + map_h, w, LEGEND)))
+    sheets.push(s.draw_shelf(ui.Rect.new(0.0, shelf_top, w, SHELF)))
     sheets.push(s.draw_bar(mut v, ui.Rect.new(0.0, bar_top, w, BAR)))
     let scroll = s.scroll()
     let across = s.side
@@ -259,7 +304,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         scroll = max
         body = s.draw_detail(mut v, ui.Rect.new(0.0, body_top, w, body_h), scroll, across)
     }
-    let side = std.num.max<f32>(body.widest.to_f32() * 7.3 - w * 0.5 + 120.0, 0.0)
+    let side = std.num.max<f32>(body.over, 0.0)
     if across > side {
         // The lines now in view are shorter than the ones scrolled across.
         body = s.draw_detail(mut v, ui.Rect.new(0.0, body_top, w, body_h), scroll, side)
@@ -284,15 +329,40 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         let hover = s.hover
         let m_h = m.h
+        let grab = s.grab
+        let grip = s.grip
+        let join = if s.current() is .Some(t) { if t is .Flow { .. } { TYPE_JOIN } else { JOIN } } else { JOIN }
+        let room = w - PAD * 2.0 - join
+        let seam = PAD + s.layout.left(room) + join * 0.5
         v.on_input { move e =>
+            if grab != .None {
+                return match e.kind {
+                    .Move => if grab == .Shelf {
+                        .Send(Msg.Drag { to: std.num.clamp(e.y - grip - map_top, LEAST_MAP, most_map) })
+                    } else {
+                        .Send(Msg.Drag { to: Layout { split: (e.x - grip - PAD - join * 0.5) / room }.left(room) / room })
+                    }
+                    .Up { .. } => .Send(Msg.Release)
+                    .Cancel => .Send(Msg.Release)
+                    _ => .Pass
+                }
+            }
             let act: Act = .None
             for p in sheets { if act == .None { act = p.pick(e.x, e.y) } }
             match e.kind {
-                .Down { button, .. } => if button == .Left && act != .None { .Send(Msg.Do { act }) } else { .Pass }
+                .Down { button, clicks } => if button != .Left || act == .None {
+                    .Pass
+                } else if act != .Shelf && act != .Split {
+                    .Send(Msg.Do { act })
+                } else if clicks > 1 {
+                    .Send(Msg.Reset { act })
+                } else {
+                    .Send(Msg.Grab { act, off: if act == .Shelf { e.y - map_top - map_h } else { e.x - seam } })
+                }
                 .Move => if act != hover { .Send(Msg.Hover { act }) } else { .Pass }
                 .Leave => if hover != .None { .Send(Msg.Hover { act: .None }) } else { .Pass }
                 .Wheel { dx, dy, .. } => {
-                    if e.y >= map_top && e.y < bar_top && m_h > map_h {
+                    if e.y >= map_top && e.y < shelf_top && m_h > map_h {
                         .Send(Msg.Map { dy, from: map_at, max: m_h - map_h })
                     } else {
                         .Send(Msg.Detail { dy, dx, max, side })

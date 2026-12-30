@@ -40,6 +40,27 @@ priv fn ticked(dir: str) -> Vec<str> needs { std.sys.Fs } {
     old.reviewed.clone()
 }
 
+/// Shared by every window, so it sits beside their folders.
+priv fn layout_path(dir: str) -> str { std.path.join(dir, "../layout.json") }
+
+pub fn read_layout(dir: str) -> Layout needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(layout_path(dir)) ?? return Layout {}
+    std.json.decode<Layout>(text) ?? return Layout {}
+}
+
+/// Not worth a message when it fails: the next window opens with the usual sizes.
+pub fn write_layout(dir: str, l: Layout) needs { std.sys.Fs } {
+    let _ = std.sys.Fs.write_atomic(layout_path(dir), std.bytes.of_str(std.json.encode(l)).view_of()) ?? return
+}
+
+priv fn cursor(s: State) -> ui.PointerCursor {
+    match if s.grab == .None { s.hover } else { s.grab } {
+        .Shelf => .ResizeNS
+        .Split => .ResizeEW
+        _ => .Default
+    }
+}
+
 /// Python waits to see `turn` here before it says the change is on screen.
 priv fn save(mut s: State, dir: str) needs { std.sys.Fs, std.sys.Stdio } {
     if !s.dirty { return }
@@ -69,6 +90,8 @@ priv fn window(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Proces
     }
     let s = State.open(move doc)
     for k in ticked(dir) { let _ = s.done.insert(k.clone()) }
+    s.layout = read_layout(dir)
+    let kept = s.layout
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     // `next` returns at least this often, which is how soon new data is noticed. It does not redraw by itself.
@@ -76,7 +99,7 @@ priv fn window(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Proces
     while r.next(
         mut s,
         { s, mut sh =>
-            sh.window_with(ui.app.MAIN, s.doc.title, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1440.0, h: 920.0 }, min: .Some(ui.Size { w: 900.0, h: 560.0 }) } })
+            sh.window_with(ui.app.MAIN, s.doc.title, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1440.0, h: 920.0 }, min: .Some(ui.Size { w: 900.0, h: 560.0 }), toolbar: ui.app.Toolbar.Unified {} } })
         },
         { _w, s, mut v => draw(s, mut v) },
         { mut s, move m, mut _cmds => on(mut s, m) },
@@ -94,6 +117,12 @@ priv fn window(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Proces
         if !s.visit.is_empty() {
             visit(s.visit)
             s.visit = ""
+        }
+        let shape = cursor(s)
+        r.with_window(ui.app.MAIN) { mut w => let _ = w.set_cursor(shape) }
+        if s.grab == .None && s.layout != kept {
+            write_layout(dir, s.layout)
+            kept = s.layout
         }
         save(mut s, dir)
     }

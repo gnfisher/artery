@@ -6,6 +6,7 @@ const TYPE_JOIN: f32 = 96.0
 const ROW: f32 = 18.0
 const HEAD: f32 = 30.0
 const MEMBER: f32 = 26.0
+const GRIP: f32 = 30.0
 
 const QUIET_FOLD: u64 = 1000000000u64
 const GROUP_FOLD: u64 = 2000000000u64
@@ -49,7 +50,7 @@ priv fn Pen.line(mut c: Pen, s: State, x: f32, y: f32, w: f32, l: Line, old: boo
         }
         col += n
     }
-    c.p.widest = std.num.max<u64>(c.p.widest, col + 1)
+    c.p.over = std.num.max<f32>(c.p.over, (col + 2).to_f32() * c.char_w - (x + w - left))
 }
 
 /// Lines `from..to` starting at `y`. Only those in view are drawn.
@@ -108,15 +109,28 @@ priv fn Pen.card(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, y: f32, w: f
     h
 }
 
+/// The gap between two cards, which can be dragged. The grip stays in the middle of the part in view.
+priv fn Pen.handle(mut c: Pen, s: State, x: f32, w: f32, h: f32) {
+    let top = std.num.max<f32>(c.y, 0.0)
+    let end = std.num.min<f32>(c.y + h, c.p.at.h)
+    if end - top < GRIP { return }
+    c.p.click(x, c.y, w, h, .Split)
+    let y = (top + end - GRIP) * 0.5
+    let mid = x + w * 0.5
+    let on = s.grab == .Split || (s.grab == .None && s.hover == .Split)
+    c.p.ribbons.push(Ribbon { x0: mid - 2.0, x1: mid + 2.0, a0: y, a1: y + GRIP, b0: y, b1: y + GRIP, color: ink(TEXT).with_alpha(if on { 1.0 } else { 0.55 }), curved: false })
+}
+
 priv fn Pen.block(mut c: Pen, mut v: ui.View<Msg>, s: State, b: Block, kind: u64, item: u64, quiet: bool, ix: u64) {
     let wide = c.p.at.w - PAD * 2.0
     if b.old is .Some(l) {
         if b.new is .Some(r) {
-            let w = (wide - JOIN) * 0.5
+            let w = s.layout.left(wide - JOIN)
             let ha = c.card(mut v, s, PAD, c.y, w, l, b, true, .Source { item, quiet, block: ix, new: false })
-            let hb = c.card(mut v, s, PAD + w + JOIN, c.y, w, r, b, false, .Source { item, quiet, block: ix, new: true })
+            let hb = c.card(mut v, s, PAD + w + JOIN, c.y, wide - JOIN - w, r, b, false, .Source { item, quiet, block: ix, new: true })
             let h = std.num.max<f32>(ha, hb)
             if c.p.sees(c.y, h) { c.p.ribbons.push(Ribbon { x0: PAD + w, x1: PAD + w + JOIN, a0: c.y, a1: c.y + ha, b0: c.y, b1: c.y + hb, color: hue(kind).with_alpha(if quiet || kind == MOVED { 0.28 } else { 0.42 }) }) }
+            c.handle(s, PAD + w, JOIN, h)
             c.y += h + 14.0
             return
         }
@@ -215,21 +229,23 @@ priv fn Pen.types(mut c: Pen, mut v: ui.View<Msg>, s: State, f: Flow) {
     let a = index(f.old)
     let b = index(f.new)
     for n in t.notes { if n.a == a && n.b == b { c.y += c.p.words(mut v, PAD, c.y, std.num.min<f32>(wide, 760.0), n.text, 13.0, ink(MUTED), 100u64) + 12.0 } }
-    let w = (wide - TYPE_JOIN) * 0.5
+    let w = s.layout.left(wide - TYPE_JOIN)
+    let rw = wide - TYPE_JOIN - w
     let ha: f32 = 0.0
     let hb: f32 = 0.0
     if a is .Some(i) { ha = c.type_card(mut v, s, PAD, w, t, i, b, true) }
-    if b is .Some(i) { hb = c.type_card(mut v, s, if a is .Some(_) { PAD + w + TYPE_JOIN } else { PAD }, w, t, i, a, false) }
+    if b is .Some(i) { hb = c.type_card(mut v, s, if a is .Some(_) { PAD + w + TYPE_JOIN } else { PAD }, rw, t, i, a, false) }
     if a is .Some(i) {
         if b is .Some(j) {
             let ya = c.y + type_head(mut v, t.old[i], w)
-            let yb = c.y + type_head(mut v, t.new[j], w)
+            let yb = c.y + type_head(mut v, t.new[j], rw)
             for l in t.links {
                 if l.a != i || l.b != j { continue }
                 let y0 = ya + l.am.to_f32() * MEMBER + 3.0
                 let y1 = yb + l.bm.to_f32() * MEMBER + 3.0
                 c.p.ribbons.push(Ribbon { x0: PAD + w, x1: PAD + w + TYPE_JOIN, a0: y0, a1: y0 + MEMBER - 6.0, b0: y1, b1: y1 + MEMBER - 6.0, color: hue(l.kind).with_alpha(if l.kind == MOVED { 0.34 } else { 0.5 }) })
             }
+            c.handle(s, PAD + w, TYPE_JOIN, std.num.max<f32>(ha, hb))
         }
     }
     c.y += std.num.max<f32>(ha, hb) + 12.0

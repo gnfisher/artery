@@ -235,3 +235,79 @@ test "a replaced file is taken in and a broken one keeps the last good version" 
 priv fn put(dir: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.write_atomic(std.path.join(dir, "view.json"), std.bytes.of_str(text).view_of())?
 }
+
+priv fn drag(mut w: ui.Scene<Msg>, mut s: State, x: f32, y: f32, dx: f32, dy: f32) {
+    w.input_with(mut s, ui.Input.Down { x, y }, draw, press)
+    w.input_with(mut s, ui.Input.Move { x: x + dx, y: y + dy }, draw, press)
+    w.input_with(mut s, ui.Input.Up { x: x + dx, y: y + dy }, draw, press)
+}
+
+test "both dividers follow the pointer, stop at their limits and leave what is open alone" {
+    let s = State.open(sample())
+    s.go(.Group { i: 0 })
+    s.layout.map = 200.0
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 2000.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let shelf = TOP + 94.0 + 14.0 + 200.0 + LEGEND + SHELF * 0.5
+    drag(mut w, mut s, 500.0, shelf + 2.0, 40.0, 60.0)
+    assert s.layout.map == 260.0
+    assert s.grab == .None
+    drag(mut w, mut s, 500.0, shelf + 60.0, 0.0, 1200.0)
+    assert s.layout.map == 1460.0
+    drag(mut w, mut s, 500.0, shelf + 1260.0, 0.0, -1900.0)
+    assert s.layout.map == LEAST_MAP
+
+    let code = TOP + 94.0 + 14.0 + LEAST_MAP + LEGEND + SHELF + BAR + 40.0
+    drag(mut w, mut s, 600.0, code, 111.2, 0.0)
+    assert std.f32.abs(s.layout.split - 0.6) < 0.001
+    drag(mut w, mut s, 711.0, code, 2000.0, 0.0)
+    assert std.f32.abs(s.layout.left(1112.0) - (1112.0 - LEAST_CARD)) < 0.1
+    assert here(s) == "f:a.go>b.go"
+}
+
+test "the map fits the height it is given" {
+    let s = State.open(sample())
+    for room in [150.0f32, 260.0, 420.0] {
+        s.layout.map = room
+        let m = s.map(room)
+        assert m.h <= room
+        assert m.h > room - 20.0
+    }
+}
+
+test "a map too tall to fit keeps big moves thicker than small ones" {
+    let d = sample()
+    d.items[1].old = 4
+    d.items[1].new = 4
+    let s = State.open(move d)
+    s.layout.map = 40.0
+    let m = s.map(40.0)
+    assert m.h > 40.0
+    assert m.ribs[0].bh > m.ribs[1].bh * 4.0
+}
+
+test "double-clicking a divider puts it back" {
+    let s = State.open(sample())
+    s.layout = Layout { map: 200.0, split: 0.7 }
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let y = TOP + 94.0 + 14.0 + 200.0 + LEGEND + SHELF * 0.5
+    for _ in 0..2 { drag(mut w, mut s, 500.0, y, 0.0, 0.0) }
+    assert s.layout == (Layout { map: 0.0, split: 0.7 })
+}
+
+test "panel sizes are kept for the next window, and a broken file gives the usual ones" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        let dir = std.path.join(t.path(), "change")
+        std.sys.Fs.create_dir(dir)?
+        assert read_layout(dir) == (Layout {})
+        write_layout(dir, Layout { map: 310.0, split: 0.625 })
+        assert read_layout(dir) == (Layout { map: 310.0, split: 0.625 })
+        std.sys.Fs.write_atomic(std.path.join(t.path(), "layout.json"), std.bytes.of_str("{").view_of())?
+        assert read_layout(dir) == (Layout {})
+    }
+}

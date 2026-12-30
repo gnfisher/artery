@@ -46,6 +46,8 @@ such as an agent's side panel.
 
 - **Look here first** is the one thing to read if you read nothing else.
 - **Files, Types, Tests** switch the map.
+- **Drag the line** under the map to give the map or the code more room. Drag the gap between before and after to widen
+  either side. Double-click to reset. Artery remembers both.
 - **Keep** pins up to five things while you look around.
 - **Mark reviewed** is remembered. It clears when that code changes.
 - **Copy for chat** copies the files, lines and commit. It does not send anything.

@@ -46,7 +46,7 @@ const LAST: u64 = 1000000u64
 priv fn biggest_first(size: u64) -> u64 { LAST - std.num.min<u64>(size, LAST) }
 
 /// Stack one column. Within a file, ribbons are in the order of what they join, so few cross.
-priv fn place(mut m: Map, order: Vec<u64>, old: bool, scale: f32) -> f32 {
+priv fn place(mut m: Map, order: view [u64], old: bool, scale: f32) -> f32 {
     let y: f32 = 4.0
     let keys: Vec<u64> = []
     for r in m.ribs {
@@ -79,6 +79,11 @@ priv fn place(mut m: Map, order: Vec<u64>, old: bool, scale: f32) -> f32 {
         y += std.num.max<f32>(h - 1.0, SLOT) + GAP
     }
     y
+}
+
+priv fn Map.fit(mut m: Map, left: view [u64], right: view [u64], scale: f32) {
+    let a = place(mut m, left, true, scale)
+    m.h = std.num.max<f32>(a, place(mut m, right, false, scale))
 }
 
 pub fn State.map(s: State, room: f32) -> Map {
@@ -129,11 +134,20 @@ pub fn State.map(s: State, room: f32) -> Map {
     let rows = std.num.max<u64>(old.len(), new.len()).to_f32()
     let most = std.num.max<u64>(std.num.max<u64>(l, r), 1u64).to_f32()
     let scale = (std.num.max<f32>(room, rows * (SLOT + GAP)) - rows * GAP) / most
-    scale = std.num.clamp(scale, 0.02, if s.mode == .Types { 14.0 } else { 3.0 })
+    let thickest: f32 = if s.mode == .Types { 14.0 } else { 3.0 }
+    scale = std.num.clamp(scale, 0.02, if s.layout.map > 0.0 { thickest * 3.0 } else { thickest })
     let m = Map { old: move old, new: move new, ribs: move ribs, h: 0.0, any_lit }
-    let ha = place(mut m, left, true, scale)
-    let hb = place(mut m, right, false, scale)
-    m.h = std.num.max<f32>(ha, hb)
+    m.fit(left.view_of(), right.view_of(), scale)
+    // Thin ribbons and short files take more than their share. Shrink the rest if that saves scrolling,
+    // but not so far that big and small moves look alike.
+    let thin = scale
+    for _ in 0..12 {
+        if m.h <= room { break }
+        thin -= (m.h - room + 0.5) / most
+        if thin < scale * 0.5 { break }
+        m.fit(left.view_of(), right.view_of(), thin)
+    }
+    if m.h > room { m.fit(left.view_of(), right.view_of(), scale) }
     m
 }
 
@@ -196,6 +210,7 @@ pub fn State.draw_map(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect, scroll
             let n: view Node = if old { m.old[i] } else { m.new[i] }
             let y = n.y - scroll
             if !p.sees(y, std.num.max<f32>(n.h, SLOT)) { continue }
+            let top = std.num.min<f32>(std.num.max<f32>(y - 2.0, 0.0), std.num.max<f32>(y + n.h - SLOT, y - 2.0))
             let (name, size, more) = s.node_text(n, old)
             let room = side - 28.0
             name = fit(mut v, name, plain(12.5), room, false)
@@ -203,12 +218,12 @@ pub fn State.draw_map(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect, scroll
             under.push(fit(mut v, more, plain(11.0), room - v.measure_text(under, plain(11.0)) - 4.0, true))
             if old {
                 p.tile(x1, y, 4.0, n.h, ink(MUTED))
-                p.label(20.0, y - 2.0, room, name, left, ink(TEXT))
-                p.label(20.0, y + 14.0, room, under, left_small, ink(MUTED))
+                p.label(20.0, top, room, name, left, ink(TEXT))
+                p.label(20.0, top + 16.0, room, under, left_small, ink(MUTED))
             } else {
                 p.tile(x2 - 4.0, y, 4.0, n.h, ink(MUTED))
-                p.label(x2 + 8.0, y - 2.0, room, name, plain(12.5), ink(TEXT))
-                p.label(x2 + 8.0, y + 14.0, room, under, plain(11.0), ink(MUTED))
+                p.label(x2 + 8.0, top, room, name, plain(12.5), ink(TEXT))
+                p.label(x2 + 8.0, top + 16.0, room, under, plain(11.0), ink(MUTED))
             }
         }
     }
