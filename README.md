@@ -30,6 +30,8 @@ between the two places instead. Big moves stop looking like big changes, and the
 | <img src="docs/ribbons/new.svg" alt=""> | **New** | Was not there before |
 | <img src="docs/ribbons/deleted.svg" alt=""> | **Deleted** | Is not there now |
 
+New and deleted code has no ribbon, because there is nothing on the other side. It colors its part of the file's bar.
+
 ## Get it
 
 You need an Apple silicon Mac with macOS 15 or later, and Git. For pull requests you also need the

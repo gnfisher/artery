@@ -26,7 +26,7 @@ svg{display:block;width:100%}svg text{fill:var(--fg);font:500 12px system-ui}svg
 .rib{cursor:pointer;transition:opacity .1s;fill-opacity:.42;stroke-width:1}.rib.moved{fill-opacity:.28}
 .moved{fill:var(--moved);stroke:var(--moved)}.light{fill:var(--light);stroke:var(--light)}.rework{fill:var(--rework);stroke:var(--rework)}.edit{fill:var(--edit);stroke:var(--edit)}.new{fill:var(--new);stroke:var(--new)}.gone{fill:var(--del);stroke:var(--del)}.names,.stays{fill:var(--moved);stroke:var(--moved)}
 g.p{cursor:pointer}#s:has(g.p:hover) .rib,#s.has .rib{opacity:.3}#s g.p:hover .rib,#s .rib.lit{opacity:1}#s .rib.lit{stroke-width:2}
-#s .rib.done{fill-opacity:.06}.bar{fill:var(--mut)}
+#s .rib.done{fill-opacity:.06}.rib.mark{fill-opacity:1;stroke:none}#s .rib.mark.done{fill-opacity:.3}.bar{fill:var(--mut)}
 .dh{display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap}.dh h2{font-size:14px;line-height:20px;font-weight:600;margin:0;flex:1;min-width:180px}
 .note{max-width:66ch;line-height:21px;margin:0 0 16px}.note strong{font-weight:600}
 .row{display:grid;grid-template-columns:minmax(0,1fr) 48px minmax(0,1fr);margin-bottom:24px}
@@ -129,21 +129,24 @@ function draw(){
  s.setAttribute('viewBox',`0 0 ${W} ${H}`);s.style.height=H+'px';
  const c=cur(),hi=new Set((V[c]||{}).lit||[]),lit=q=>q.p.id===c||q.ids.some(i=>hi.has(i));
  s.classList.toggle('has',!!c&&Q.some(lit));
- let h='';
+ const most=Math.floor((x2-x1)*.4/6.6),tip=q=>`${E(q.n)} - ${KN[q.k]}${mode==='types'?'':`, ${q.l} removed, ${q.r} added`}`;
+ let h='',nodes='';
  F.forEach(p=>{h+=`<g class="p" data-go="${E(p.id)}" tabindex="0" role="button" aria-label="${E(V[p.id].t)}">`;const tags=[];
   p.parts.forEach(q=>{let d;const m=(x1+x2)/2,a=x1+6,b=x2-6;
    if(q.A&&q.B)d=`M${a},${q.yA}C${m},${q.yA} ${m},${q.yB} ${b},${q.yB}V${q.yB+q.hB}C${m},${q.yB+q.hB} ${m},${q.yA+q.hA} ${a},${q.yA+q.hA}Z`;
-   else if(q.B)d=`M${b-44},${q.yB+q.hB/2}L${b},${q.yB}V${q.yB+q.hB}Z`;
-   else if(q.A)d=`M${a+44},${q.yA+q.hA/2}L${a},${q.yA}V${q.yA+q.hA}Z`;else return;
-   h+=`<path class="rib ${q.k} ${lit(q)?'lit':''} ${done.has(p.id)?'done':''}" d="${d}"><title>${E(q.n)} - ${KN[q.k]}${mode==='types'?'':`, ${q.l} removed, ${q.r} added`}</title></path>`;
-   if(q.A&&q.B&&q.hB>=14&&!narrow)tags.push([q.yB+q.hB/2+4,q.n.length>room?q.n.slice(0,room-3)+'...':q.n])});
-  tags.forEach(([y,n])=>h+=`<text class="lab" x="${x2-14}" y="${y}" text-anchor="end">${E(n)}</text>`);h+='</g>'});
+   else if(q.A||q.B){
+    const old=!q.B,y=old?q.yA:q.yB,t=old?q.hA:q.hB,w=lit(q)?8:4,x=old?x1:x2-w,named=t>=14&&!narrow,n=q.n.length>most?q.n.slice(0,most-3)+'...':q.n,reach=named?n.length*6.6+20:24;
+    h+=`<g><title>${tip(q)}</title><rect x="${old?x1:x2-reach}" y="${y}" width="${reach}" height="${t}" fill="transparent"/><rect x="${x}" y="${y-1}" width="${w}" height="${t+1}" fill="var(--bg)"/><rect class="rib mark ${q.k} ${lit(q)?'lit':''} ${done.has(p.id)?'done':''}" x="${x}" y="${y}" width="${w}" height="${t}"/></g>`;
+    if(named)tags.push([y+t/2+4,n,old]);return}else return;
+   h+=`<path class="rib ${q.k} ${lit(q)?'lit':''} ${done.has(p.id)?'done':''}" d="${d}"><title>${tip(q)}</title></path>`;
+   if(q.hB>=14&&!narrow)tags.push([q.yB+q.hB/2+4,q.n.length>room?q.n.slice(0,room-3)+'...':q.n])});
+  tags.forEach(([y,n,old])=>h+=`<text class="lab" x="${old?x1+14:x2-14}" y="${y}" text-anchor="${old?'start':'end'}">${E(n)}</text>`);h+='</g>'});
  const chars=Math.floor((nw-12)/6.6),fit=t=>t.length<=chars?t:t.slice(0,chars-3)+'...';
  const under=(n,d,type,same)=>{if(!d)return n;if(type)return narrow?n:n+', '+d;if(narrow)return same?fit(base(d)):n;let q=d.split('/');while(q.length>1&&(n+', '+q.join('/')).length>chars)q.shift();return fit(n+', '+q.join('/'))};
  const node=(o,x,tx,anchor,side)=>{const type=mode==='types'&&T[side][o.k],name=type?type.name:base(o.k),n=many(o.v,type?'member':'line'),d=type?type.kind:dir(o.k);
-  h+=`<rect class="bar" x="${x}" y="${o.y}" width="4" height="${o.h}"/><g><title>${E(type?type.name:o.k)}</title><text x="${tx}" y="${o.y+12}" text-anchor="${anchor}">${E(fit(name))}</text><text class="mut" x="${tx}" y="${o.y+27}" text-anchor="${anchor}">${E(under(n,d,type,names.some((x,i)=>x===base(o.k)&&[...left,...right][i].k!==o.k)))}</text></g>`};
+  nodes+=`<rect class="bar" x="${x}" y="${o.y}" width="4" height="${o.h}"/><g><title>${E(type?type.name:o.k)}</title><text x="${tx}" y="${o.y+12}" text-anchor="${anchor}">${E(fit(name))}</text><text class="mut" x="${tx}" y="${o.y+27}" text-anchor="${anchor}">${E(under(n,d,type,names.some((x,i)=>x===base(o.k)&&[...left,...right][i].k!==o.k)))}</text></g>`};
  left.forEach(o=>node(o,x1,x1-8,'end','old'));right.forEach(o=>node(o,x2-4,x2+8,'start','new'));
- s.innerHTML=h;
+ s.innerHTML=nodes+h;
  $('key').innerHTML=DRAWN.filter(k=>Q.some(q=>q.k===k)).map(k=>`<span class="kk"><span class="dot" style="background:var(--${k==='gone'?'del':k})"></span>${KN[k]}</span>`).join('')+`<span class="kk">Width is the number of ${mode==='types'?'members':'changed lines'}</span>`;
  const b=(id,t)=>V[id]&&V[id].mode===mode?`<button class="sm b ${c===id?'on':''}" data-go="${id}">${t}${isDone(id)?', reviewed':''}</button>`:'',S=X=>X.reduce((n,g)=>n+g.l+g.r,0);
  const also=mode==='types'?'':b('more:'+mode,`${many(rest[mode].length,'smaller edit')}, ${many(S(rest[mode]),'line')}`)+b('names:'+mode,`${many(quiet[mode].length,'file')} with only names, imports or comments, ${many(S(quiet[mode]),'line')}`)+b('empty',`${many(D.empty.length,'file')} with no text to compare`);
