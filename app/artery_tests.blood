@@ -193,7 +193,7 @@ test "code that got shorter scrolls from its new end" {
 }
 
 test "a click takes the ribbon painted on top and never one scrolled out of sight" {
-    let p = Sheet { at: ui.Rect.new(0.0, 0.0, 100.0, 50.0) }
+    let p = Sheet { at: ui.Rect.new(0.0, 0.0, 100.0, 50.0), light: false }
     p.hits.push(Hit { act: .Back, shape: across(0.0, 40.0) })
     p.hits.push(Hit { act: .Forward, shape: across(40.0, 0.0) })
     p.hits.push(Hit { act: .Copy, shape: across(51.0, 51.0), slack: 4.0 })
@@ -202,7 +202,7 @@ test "a click takes the ribbon painted on top and never one scrolled out of sigh
     assert p.pick(50.0, 49.0) == .None
 }
 
-priv fn across(a: f32, b: f32) -> Ribbon { Ribbon { x0: 0.0, x1: 100.0, a0: a, a1: a + 10.0, b0: b, b1: b + 10.0, color: ink(BG) } }
+priv fn across(a: f32, b: f32) -> Ribbon { Ribbon { x0: 0.0, x1: 100.0, a0: a, a1: a + 10.0, b0: b, b1: b + 10.0, color: BG.ink(false) } }
 
 priv fn press(mut s: State, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     on(mut s, m)
@@ -351,8 +351,30 @@ test "panel sizes are kept for the next window, and a broken file gives the usua
         assert read_layout(dir) == (Layout {})
         write_layout(dir, Layout { map: 310.0, split: 0.625 })
         assert read_layout(dir) == (Layout { map: 310.0, split: 0.625 })
+        write_layout(dir, Layout { shade: .Light })
+        assert read_layout(dir).shade == .Light
+        // Written before there was a choice of theme.
+        std.sys.Fs.write_atomic(std.path.join(t.path(), "layout.json"), std.bytes.of_str("{\"map\": 310.0, \"split\": 0.625}").view_of())?
+        assert read_layout(dir) == (Layout { map: 310.0, split: 0.625 })
         std.sys.Fs.write_atomic(std.path.join(t.path(), "layout.json"), std.bytes.of_str("{").view_of())?
         assert read_layout(dir) == (Layout {})
+    }
+}
+
+test "the theme follows the Mac until one is chosen, and the first press always changes it" {
+    for mac in [false, true] {
+        let s = State.open(sample())
+        s.mac_light = mac
+        assert s.light() == mac
+        s.act(.Shade)
+        assert s.light() == !mac
+        s.mac_light = !mac
+        assert s.light() == !mac
+        s.mac_light = mac
+        s.act(.Shade)
+        assert s.layout.shade != .System && s.light() == mac
+        s.act(.Shade)
+        assert s.layout.shade == .System
     }
 }
 

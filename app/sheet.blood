@@ -2,19 +2,35 @@
 /// clicked come from the same numbers.
 namespace artery
 
-pub const BG: u32 = 0x111111u32
-pub const PANEL: u32 = 0x191919u32
-pub const HOVER: u32 = 0x222222u32
-pub const SELECTED: u32 = 0x2a2a2au32
-pub const RULE: u32 = 0x3a3a3au32
-pub const GRIP_INK: u32 = 0x5a5a5au32
-pub const MUTED: u32 = 0xb4b4b4u32
-pub const TEXT: u32 = 0xeeeeeeu32
-pub const ACCENT: u32 = 0x70b8ffu32
-pub const HUES: [u32; 8] = [0x747a87u32, 0x5ed7feu32, 0xfaad00u32, 0xb98cffu32, 0xb5e6aau32, 0xe0603au32, 0x747a87u32, 0x747a87u32]
+/// One color in each appearance.
+@derive(Copy)
+pub struct Tone { dark: u32, light: u32 }
 
-pub fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
-pub fn hue(kind: u64) -> ui.Color { ink(HUES[kind]) }
+pub const BG: Tone = Tone { dark: 0x111111u32, light: 0xfcfcfcu32 }
+pub const PANEL: Tone = Tone { dark: 0x191919u32, light: 0xf6f6f6u32 }
+pub const HOVER: Tone = Tone { dark: 0x222222u32, light: 0xf0f0f0u32 }
+pub const SELECTED: Tone = Tone { dark: 0x2a2a2au32, light: 0xe8e8e8u32 }
+pub const RULE: Tone = Tone { dark: 0x3a3a3au32, light: 0xd9d9d9u32 }
+pub const GRIP_INK: Tone = Tone { dark: 0x5a5a5au32, light: 0xb0b0b0u32 }
+pub const FAINT: Tone = Tone { dark: 0x808080u32, light: 0x838383u32 }
+/// Comments in code.
+pub const SOFT: Tone = Tone { dark: 0x9a9a9au32, light: 0x707070u32 }
+pub const MUTED: Tone = Tone { dark: 0xb4b4b4u32, light: 0x646464u32 }
+pub const TEXT: Tone = Tone { dark: 0xeeeeeeu32, light: 0x202020u32 }
+pub const ACCENT: Tone = Tone { dark: 0x70b8ffu32, light: 0x0d74ceu32 }
+const GRAY: Tone = Tone { dark: 0x747a87u32, light: 0x8c929eu32 }
+pub const HUES: [Tone; 8] = [
+    GRAY
+    Tone { dark: 0x5ed7feu32, light: 0x0092b8u32 }
+    Tone { dark: 0xfaad00u32, light: 0xe09400u32 }
+    Tone { dark: 0xb98cffu32, light: 0x8e66f1u32 }
+    Tone { dark: 0xb5e6aau32, light: 0x669f65u32 }
+    Tone { dark: 0xe0603au32, light: 0xa60602u32 }
+    GRAY
+    GRAY
+]
+
+pub fn Tone.ink(t: Tone, light: bool) -> ui.Color { ui.Color.from_rgb(if light { t.light } else { t.dark }, 1.0) }
 
 pub fn plain(size: f32) -> ui.Font { ui.Font.sized(size, ui.FACE_REGULAR) }
 pub fn strong(size: f32) -> ui.Font { ui.Font.sized(size, ui.FACE_SEMIBOLD) }
@@ -38,6 +54,7 @@ pub struct Hit { act: Act, shape: Ribbon, slack: f32 = 0.0 }
 
 pub struct Sheet {
     at: ui.Rect
+    light: bool
     tiles: Vec<Tile> = []
     labels: Vec<Label> = []
     ribbons: Vec<Ribbon> = []
@@ -69,14 +86,27 @@ priv fn Ribbon.ink(r: Ribbon, x: f32) -> ui.Color {
     }
 }
 
+pub fn Sheet.ink(p: Sheet, t: Tone) -> ui.Color { t.ink(p.light) }
+pub fn Sheet.hue(p: Sheet, kind: u64) -> ui.Color { p.ink(HUES[kind]) }
+
+/// A kind's color, seen through. The window mixes in linear light, which washes a color out on white, so
+/// light puts on more to look like `a`.
+pub fn Sheet.tint(p: Sheet, kind: u64, a: f32) -> ui.Color { p.hue(kind).with_alpha(if p.light { a * (2.0 - a) } else { a }) }
+
+/// Text that can be read on a solid ribbon of this kind.
+pub fn Sheet.ink_on(p: Sheet, kind: u64) -> ui.Color {
+    let bg = if p.light { kind == EDIT || kind == GONE } else { kind != MOVED }
+    p.ink(if bg { BG } else { TEXT })
+}
+
 pub fn Sheet.sees(p: Sheet, y: f32, h: f32) -> bool { y < p.at.h && y + h > 0.0 }
 
 pub fn Sheet.tile(mut p: Sheet, x: f32, y: f32, w: f32, h: f32, fill: ui.Color) {
     if p.sees(y, h) { p.tiles.push(Tile { at: ui.Rect.new(x, y, w, h), fill, edge_color: fill }) }
 }
 
-pub fn Sheet.panel(mut p: Sheet, x: f32, y: f32, w: f32, h: f32, fill: u32, edge: u32, edge_w: f32) {
-    if p.sees(y, h) { p.tiles.push(Tile { at: ui.Rect.new(x, y, w, h), fill: ink(fill), radius: 6.0, edge: edge_w, edge_color: ink(edge) }) }
+pub fn Sheet.panel(mut p: Sheet, x: f32, y: f32, w: f32, h: f32, fill: Tone, edge: Tone, edge_w: f32) {
+    if p.sees(y, h) { p.tiles.push(Tile { at: ui.Rect.new(x, y, w, h), fill: p.ink(fill), radius: 6.0, edge: edge_w, edge_color: p.ink(edge) }) }
 }
 
 pub fn Sheet.label(mut p: Sheet, x: f32, y: f32, w: f32, text: str, font: ui.Font, color: ui.Color) {
@@ -85,7 +115,7 @@ pub fn Sheet.label(mut p: Sheet, x: f32, y: f32, w: f32, text: str, font: ui.Fon
 }
 
 pub fn Sheet.click(mut p: Sheet, x: f32, y: f32, w: f32, h: f32, act: Act) {
-    if p.sees(y, h) { p.hits.push(Hit { act, shape: Ribbon { x0: x, x1: x + w, a0: y, a1: y + h, b0: y, b1: y + h, color: ink(BG) } }) }
+    if p.sees(y, h) { p.hits.push(Hit { act, shape: Ribbon { x0: x, x1: x + w, a0: y, a1: y + h, b0: y, b1: y + h, color: p.ink(BG) } }) }
 }
 
 /// What is under a point given in window coordinates, the last painted first. Thin ribbons can be missed by a little.
@@ -182,8 +212,8 @@ pub fn Sheet.words(mut p: Sheet, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, wo
             return max_lines.to_f32() * step
         }
         let ty = y + line.to_f32() * step
-        if word.look == 1 { p.tile(x + at - 2.0, ty, wide + 4.0, size * 1.45, ink(SELECTED)) }
-        p.label(x + at, ty, wide + 4.0, text, font, if word.look == 0 { color } else { ink(TEXT) })
+        if word.look == 1 { p.tile(x + at - 2.0, ty, wide + 4.0, size * 1.45, p.ink(SELECTED)) }
+        p.label(x + at, ty, wide + 4.0, text, font, if word.look == 0 { color } else { p.ink(TEXT) })
         at += wide
     }
     (line + 1).to_f32() * step
@@ -193,7 +223,7 @@ pub fn Sheet.button(mut p: Sheet, mut v: ui.View<Msg>, x: f32, y: f32, text: str
     let w = v.measure_text(text, plain(12.0)) + 20.0
     let fill = if on { SELECTED } else if hover == act { HOVER } else { PANEL }
     p.panel(x, y, w, 26.0, fill, if on { MUTED } else { RULE }, 1.0)
-    p.label(x + 10.0, y + 5.0, w, text, plain(12.0), ink(if on || hover == act { TEXT } else { MUTED }))
+    p.label(x + 10.0, y + 5.0, w, text, plain(12.0), p.ink(if on || hover == act { TEXT } else { MUTED }))
     p.click(x, y, w, 26.0, act)
     w
 }

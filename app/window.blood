@@ -15,6 +15,24 @@ priv extern service LiveSym {
     fn callback() -> std.ffi.CFn<ui.LiveEventCAbi>
 }
 
+priv extern service MacPrefs {
+    fn text(alloc: u64, s: std.ffi.CStr, encoding: u32) -> u64 = "CFStringCreateWithCString"
+    fn copy(key: u64, app: u64) -> u64 = "CFPreferencesCopyAppValue"
+    fn release(x: u64) = "CFRelease"
+}
+
+/// The toolkit has no event for this. macOS keeps the value current in a running program and removes it when light.
+priv fn mac_light() -> bool needs { MacPrefs } {
+    let utf8 = 0x08000100u32
+    let app = MacPrefs.text(0u64, c"kCFPreferencesAnyApplication", utf8)
+    let key = MacPrefs.text(0u64, c"AppleInterfaceStyle", utf8)
+    let dark = MacPrefs.copy(key, app)
+    if dark != 0u64 { MacPrefs.release(dark) }
+    MacPrefs.release(key)
+    MacPrefs.release(app)
+    dark == 0u64
+}
+
 /// 1 says the event is dealt with. 0 leaves it for the next `Live.wait`.
 @c_fn("artery_live_resize")
 pub fn live_resize(_host: u64, ev: ui.engine.HostEvent, box: u64) -> u64 needs { ui.WindowHost } {
@@ -29,7 +47,7 @@ pub fn live_resize(_host: u64, ev: ui.engine.HostEvent, box: u64) -> u64 needs {
 fn Live.open(move s: State, mode: ui.SurfaceMode) -> Live needs { ui.WindowHost } {
     let w: f32 = 1440.0
     let h: f32 = 920.0
-    Live { sh: ui.Window.open(w, h, s.doc.title, .Dark, mode), scene: ui.Scene.open<Msg>(256, w, h), s: move s }
+    Live { sh: ui.Window.open(w, h, s.doc.title, if s.light() { .Light } else { .Dark }, mode), scene: ui.Scene.open<Msg>(256, w, h), s: move s }
 }
 
 /// Draws if anything changed, and puts it on screen.
@@ -68,7 +86,7 @@ priv fn cursor(s: State) -> ui.PointerCursor {
     }
 }
 
-priv fn window(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, ui.WindowHost, LiveSym } {
+priv fn window(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, ui.WindowHost, LiveSym, MacPrefs } {
     let seen = stamp(dir)
     let .Some(doc) = try_load(dir) else {
         std.sys.Stdio.eprintln("artery: could not read $dir/view.json")
@@ -78,6 +96,9 @@ priv fn window(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Proces
     for k in ticked(dir) { let _ = s.done.insert(k.clone()) }
     s.layout = read_layout(dir)
     let kept = s.layout
+    let shared = s.layout.shade
+    s.mac_light = mac_light()
+    let light = s.light()
     let title = s.doc.title.clone()
     // Shown once the first drawing is on its way to the screen, so it never opens blank.
     let l = Live.open(move s, .Standard { start_hidden: true, unified_toolbar: true, min_w_pt: 900.0, min_h_pt: 560.0 })
@@ -114,11 +135,25 @@ priv fn window(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Proces
             visit(l.s.visit)
             l.s.visit = ""
         }
+        l.s.mac_light = mac_light()
+        // Every open window follows a choice made in one of them.
+        let saved = read_layout(dir).shade
+        if saved != shared {
+            shared = saved
+            l.s.layout.shade = saved
+            kept.shade = saved
+        }
+        if l.s.light() != light {
+            light = !light
+            let _ = l.sh.set_theme(if light { .Light } else { .Dark })
+            l.scene.invalidate()
+        }
         if open { l.step() }
         let _ = l.sh.set_cursor(cursor(l.s))
         if l.s.grab == .None && l.s.layout != kept {
             write_layout(dir, l.s.layout)
             kept = l.s.layout
+            shared = read_layout(dir).shade
         }
         save(mut l.s, dir)
     }

@@ -26,18 +26,23 @@ struct Pen {
 
 priv fn change_count(old: u64, new: u64) -> str { "$old removed, $new added" }
 
+/// Behind the words that differ in a changed line.
+priv fn Sheet.differs(p: Sheet, old: bool) -> ui.Color {
+    if old { p.tint(GONE, if p.light { 0.28 } else { 0.36 }) } else { p.tint(NEW, if p.light { 0.42 } else { 0.2 }) }
+}
+
 priv fn Pen.line(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, y: f32, w: f32, l: Line, old: bool) {
     let tint: ui.Color = match l.state {
-        1u64 => hue(GONE).with_alpha(0.09)
-        2u64 => hue(NEW).with_alpha(0.055)
-        3u64 => hue(REWORK).with_alpha(0.03)
-        _ => ink(PANEL)
+        1u64 => c.p.tint(GONE, if c.p.light { 0.16 } else { 0.09 })
+        2u64 => c.p.tint(NEW, if c.p.light { 0.24 } else { 0.055 })
+        3u64 => c.p.tint(REWORK, if c.p.light { 0.1 } else { 0.03 })
+        _ => c.p.ink(PANEL)
     }
     if l.state == 1 || l.state == 2 || l.state == 3 { c.p.tile(x + 1.0, y, w - 2.0, ROW, tint) }
     let sign = match l.state { 1u64 => "-", 2u64 => "+", 3u64 => "~", _ => "" }
     let gutter = c.char_w * 5.0 + 8.0
-    c.p.label(x, y + 1.0, gutter - 6.0, "${l.n}", ui.Font.aligned(11.0, ui.FACE_MONO, ui.TextAlign.Right), ink(0x808080u32))
-    c.p.label(x + gutter, y + 1.0, 12.0, sign, mono(12.0), ink(MUTED))
+    c.p.label(x, y + 1.0, gutter - 6.0, "${l.n}", ui.Font.aligned(11.0, ui.FACE_MONO, ui.TextAlign.Right), c.p.ink(FAINT))
+    c.p.label(x + gutter, y + 1.0, 12.0, sign, mono(12.0), c.p.ink(MUTED))
     let left = x + gutter + c.char_w * 2.0
     for q in l.pieces { for i in 0..q.text.len() { if q.text.byte(i) >= 128u8 { return c.uneven(mut v, l, left, x + w - left, y, old) } } }
     let room = std.num.max<f32>((x + w - left) / c.char_w - 1.0, 0.0).to_u64()
@@ -50,8 +55,8 @@ priv fn Pen.line(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, y: f32, w: f
         if a < b {
             let px = left + (a - from).to_f32() * c.char_w
             let wide = (b - a).to_f32() * c.char_w
-            if q.hot && l.state == 3 { c.p.tile(px, y, wide, ROW, hue(if old { GONE } else { NEW }).with_alpha(if old { 0.36 } else { 0.2 })) }
-            c.p.label(px, y + 1.0, wide + 8.0, cut(q.text, a - col, b - col), mono(12.0), ink(if l.soft { 0x9a9a9au32 } else { TEXT }))
+            if q.hot && l.state == 3 { c.p.tile(px, y, wide, ROW, c.p.differs(old)) }
+            c.p.label(px, y + 1.0, wide + 8.0, cut(q.text, a - col, b - col), mono(12.0), c.p.ink(if l.soft { SOFT } else { TEXT }))
         }
         col += n
     }
@@ -101,8 +106,8 @@ priv fn Pen.uneven(mut c: Pen, mut v: ui.View<Msg>, l: Line, left: f32, w: f32, 
         }
         if shown.is_empty() { continue }
         let wide = v.measure_text(shown, mono(12.0))
-        if q.hot && l.state == 3 { c.p.tile(left + start, y, wide, ROW, hue(if old { GONE } else { NEW }).with_alpha(if old { 0.36 } else { 0.2 })) }
-        c.p.label(left + start, y + 1.0, wide + 8.0, shown, mono(12.0), ink(if l.soft { 0x9a9a9au32 } else { TEXT }))
+        if q.hot && l.state == 3 { c.p.tile(left + start, y, wide, ROW, c.p.differs(old)) }
+        c.p.label(left + start, y + 1.0, wide + 8.0, shown, mono(12.0), c.p.ink(if l.soft { SOFT } else { TEXT }))
     }
     c.p.over = std.num.max<f32>(c.p.over, x + c.across + c.char_w * 2.0 - w)
 }
@@ -138,8 +143,8 @@ priv fn Pen.card(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, y: f32, w: f
     let path = fit(mut v, side.path, plain(12.0), w - ww - 34.0, true)
     let link = !side.url.is_empty()
     if c.p.sees(y, HEAD) {
-        c.p.label(x + 12.0, y + 6.0, w, path, plain(12.0), ink(if link && s.hover == source { ACCENT } else { TEXT }))
-        c.p.label(x + w - ww - 10.0, y + 6.0, ww + 6.0, when, plain(11.5), ink(MUTED))
+        c.p.label(x + 12.0, y + 6.0, w, path, plain(12.0), c.p.ink(if link && s.hover == source { ACCENT } else { TEXT }))
+        c.p.label(x + w - ww - 10.0, y + 6.0, ww + 6.0, when, plain(11.5), c.p.ink(MUTED))
         if link { c.p.click(x, y, w, HEAD, source) }
     }
     let cy = y + HEAD
@@ -151,8 +156,8 @@ priv fn Pen.card(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, y: f32, w: f
             cy += c.lines(mut v, s, x, cy, w, side, at, from, old)
             let act = Act.Unfold { id: b.id * FOLDS + i }
             let open = s.unfolded.contains(b.id * FOLDS + i)
-            c.p.tile(x + 1.0, cy + 2.0, w - 2.0, ROW, ink(if s.hover == act { SELECTED } else { HOVER }))
-            c.p.label(x + 12.0, cy + 3.0, w, if open { "Hide ${to - from + 1} matching lines" } else { "${to - from + 1} matching lines" }, plain(11.0), ink(MUTED))
+            c.p.tile(x + 1.0, cy + 2.0, w - 2.0, ROW, c.p.ink(if s.hover == act { SELECTED } else { HOVER }))
+            c.p.label(x + 12.0, cy + 3.0, w, if open { "Hide ${to - from + 1} matching lines" } else { "${to - from + 1} matching lines" }, plain(11.0), c.p.ink(MUTED))
             c.p.click(x, cy, w, ROW + 4.0, act)
             cy += ROW + 4.0
             if open { cy += c.lines(mut v, s, x, cy, w, side, from, to + 1, old) }
@@ -172,7 +177,7 @@ priv fn Pen.handle(mut c: Pen, s: State, x: f32, w: f32, h: f32) {
     let y = (top + end - GRIP) * 0.5
     let mid = x + w * 0.5
     let on = s.grab == .Split || (s.grab == .None && s.hover == .Split)
-    c.p.ribbons.push(Ribbon { x0: mid - 2.0, x1: mid + 2.0, a0: y, a1: y + GRIP, b0: y, b1: y + GRIP, color: ink(TEXT).with_alpha(if on { 1.0 } else { 0.55 }), curved: false })
+    c.p.ribbons.push(Ribbon { x0: mid - 2.0, x1: mid + 2.0, a0: y, a1: y + GRIP, b0: y, b1: y + GRIP, color: c.p.ink(TEXT).with_alpha(if on { 1.0 } else { 0.55 }), curved: false })
 }
 
 priv fn Pen.block(mut c: Pen, mut v: ui.View<Msg>, s: State, b: Block, kind: u64, item: u64, quiet: bool, ix: u64) {
@@ -183,7 +188,7 @@ priv fn Pen.block(mut c: Pen, mut v: ui.View<Msg>, s: State, b: Block, kind: u64
             let ha = c.card(mut v, s, PAD, c.y, w, l, b, true, .Source { item, quiet, block: ix, new: false })
             let hb = c.card(mut v, s, PAD + w + JOIN, c.y, wide - JOIN - w, r, b, false, .Source { item, quiet, block: ix, new: true })
             let h = std.num.max<f32>(ha, hb)
-            if c.p.sees(c.y, h) { c.p.ribbons.push(Ribbon { x0: PAD + w, x1: PAD + w + JOIN, a0: c.y, a1: c.y + ha, b0: c.y, b1: c.y + hb, color: hue(kind).with_alpha(if quiet || kind == MOVED { 0.28 } else { 0.42 }) }) }
+            if c.p.sees(c.y, h) { c.p.ribbons.push(Ribbon { x0: PAD + w, x1: PAD + w + JOIN, a0: c.y, a1: c.y + ha, b0: c.y, b1: c.y + hb, color: c.p.tint(kind, if quiet || kind == MOVED { 0.28 } else { 0.42 }) }) }
             c.handle(s, PAD + w, JOIN, h)
             c.y += h + 14.0
             return
@@ -198,15 +203,15 @@ priv fn Pen.item(mut c: Pen, mut v: ui.View<Msg>, s: State, i: u64) {
     let it: view Item = s.doc.items[i]
     c.p.starts.push((i, c.y + c.scroll))
     if c.p.sees(c.y, 24.0) {
-        c.p.tiles.push(Tile { at: ui.Rect.new(PAD, c.y + 5.0, 9.0, 9.0), fill: hue(it.kind), radius: 2.0, edge_color: hue(it.kind) })
+        c.p.tiles.push(Tile { at: ui.Rect.new(PAD, c.y + 5.0, 9.0, 9.0), fill: c.p.hue(it.kind), radius: 2.0, edge_color: c.p.hue(it.kind) })
         let about = if KINDS[it.kind] == it.label { "" } else { KINDS[it.kind].clone() }
         if it.old + it.new > 0 { about = if about.is_empty() { change_count(it.old, it.new) } else { "$about, ${change_count(it.old, it.new)}" } }
         let label = fit(mut v, it.label, strong(13.0), c.p.at.w - PAD * 2.0 - 27.0 - v.measure_text(about, plain(12.0)), false)
-        c.p.label(PAD + 17.0, c.y, c.p.at.w, label, strong(13.0), ink(TEXT))
-        c.p.label(PAD + 17.0 + v.measure_text(label, strong(13.0)) + 10.0, c.y + 1.0, 600.0, about, plain(12.0), ink(MUTED))
+        c.p.label(PAD + 17.0, c.y, c.p.at.w, label, strong(13.0), c.p.ink(TEXT))
+        c.p.label(PAD + 17.0 + v.measure_text(label, strong(13.0)) + 10.0, c.y + 1.0, 600.0, about, plain(12.0), c.p.ink(MUTED))
     }
     c.y += 26.0
-    if !it.note.is_empty() { c.y += c.p.words(mut v, PAD + 17.0, c.y, std.num.min<f32>(c.p.at.w - PAD * 2.0 - 17.0, 760.0), it.note, 13.0, ink(MUTED), 100u64) + 10.0 }
+    if !it.note.is_empty() { c.y += c.p.words(mut v, PAD + 17.0, c.y, std.num.min<f32>(c.p.at.w - PAD * 2.0 - 17.0, 760.0), it.note, 13.0, c.p.ink(MUTED), 100u64) + 10.0 }
     for k in 0..it.blocks.len() { c.block(mut v, s, it.blocks[k], it.kind, i, false, k) }
     if !it.quiet.is_empty() {
         let act = Act.Unfold { id: QUIET_FOLD + i }
@@ -221,8 +226,8 @@ priv fn Pen.item(mut c: Pen, mut v: ui.View<Msg>, s: State, i: u64) {
 priv fn Pen.row(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, text: str, about: str, act: Act) {
     let w = c.p.at.w - x - PAD
     c.p.panel(x, c.y, w, 28.0, if s.hover == act { HOVER } else { BG }, RULE, 0.0)
-    c.p.label(x + 10.0, c.y + 5.0, w, fit(mut v, text, plain(12.5), w - 36.0 - v.measure_text(about, plain(11.5)), !about.is_empty()), plain(12.5), ink(if about.is_empty() { MUTED } else { TEXT }))
-    c.p.label(x, c.y + 6.0, w - 10.0, about, ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), ink(MUTED))
+    c.p.label(x + 10.0, c.y + 5.0, w, fit(mut v, text, plain(12.5), w - 36.0 - v.measure_text(about, plain(11.5)), !about.is_empty()), plain(12.5), c.p.ink(if about.is_empty() { MUTED } else { TEXT }))
+    c.p.label(x, c.y + 6.0, w - 10.0, about, ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), c.p.ink(MUTED))
     c.p.click(x, c.y, w, 28.0, act)
     c.y += 32.0
 }
@@ -242,9 +247,9 @@ priv fn Pen.type_card(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, w: f32,
     c.p.panel(x, c.y, w, h, PANEL, RULE, 1.0)
     let when = "${t.kind}, ${if old { "before" } else { "after" }}"
     let name = fit(mut v, t.name, strong(13.5), w - 34.0 - v.measure_text(when, plain(11.5)), false)
-    c.p.label(x + 12.0, c.y + 8.0, w, name, strong(13.5), ink(TEXT))
-    c.p.label(x + 22.0 + v.measure_text(name, strong(13.5)), c.y + 9.0, w, when, plain(11.5), ink(MUTED))
-    let _ = c.p.words(mut v, x + 12.0, c.y + 30.0, w - 24.0, t.does, 12.0, ink(MUTED), 20u64)
+    c.p.label(x + 12.0, c.y + 8.0, w, name, strong(13.5), c.p.ink(TEXT))
+    c.p.label(x + 22.0 + v.measure_text(name, strong(13.5)), c.y + 9.0, w, when, plain(11.5), c.p.ink(MUTED))
+    let _ = c.p.words(mut v, x + 12.0, c.y + 30.0, w - 24.0, t.does, 12.0, c.p.ink(MUTED), 20u64)
     for i in 0..t.members.len() {
         let m: view Member = t.members[i]
         let y = c.y + head + i.to_f32() * MEMBER
@@ -265,19 +270,19 @@ priv fn Pen.type_card(mut c: Pen, mut v: ui.View<Msg>, s: State, x: f32, w: f32,
         let about = if mine { m.note.clone() } else if linked { "${if old { "to" } else { "from" }} ${std.text.join(names, ", ")}" } else if old { "dropped" } else { "new" }
         if m.item is .Some(k) {
             let act = Act.Go { to: .Item { i: k } }
-            if s.hover == act { c.p.tile(x + 1.0, y, w - 2.0, MEMBER, ink(HOVER)) }
+            if s.hover == act { c.p.tile(x + 1.0, y, w - 2.0, MEMBER, c.p.ink(HOVER)) }
             c.p.click(x, y, w, MEMBER, act)
         }
         let nw = std.num.min<f32>(v.measure_text(m.name, mono(12.0)), w * 0.6)
-        c.p.label(x + 12.0, y + 4.0, w, fit(mut v, m.name, mono(12.0), w * 0.6, false), mono(12.0), ink(if mine { TEXT } else { 0x808080u32 }))
-        c.p.label(x + 24.0 + nw, y + 5.0, w, fit(mut v, about, plain(11.5), w - nw - 40.0, false), plain(11.5), ink(if mine { MUTED } else { 0x808080u32 }))
+        c.p.label(x + 12.0, y + 4.0, w, fit(mut v, m.name, mono(12.0), w * 0.6, false), mono(12.0), c.p.ink(if mine { TEXT } else { FAINT }))
+        c.p.label(x + 24.0 + nw, y + 5.0, w, fit(mut v, about, plain(11.5), w - nw - 40.0, false), plain(11.5), c.p.ink(if mine { MUTED } else { FAINT }))
     }
     h
 }
 
 priv fn type_head(mut v: ui.View<Msg>, t: Type, w: f32) -> f32 {
-    let none = Sheet { at: ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
-    let does = none.words(mut v, 0.0, 0.0, w - 24.0, t.does, 12.0, ink(MUTED), 20u64)
+    let none = Sheet { at: ui.Rect.new(0.0, 0.0, 0.0, 0.0), light: false }
+    let does = none.words(mut v, 0.0, 0.0, w - 24.0, t.does, 12.0, none.ink(MUTED), 20u64)
     30.0 + does + 8.0
 }
 
@@ -286,7 +291,7 @@ priv fn Pen.types(mut c: Pen, mut v: ui.View<Msg>, s: State, f: Flow) {
     let wide = c.p.at.w - PAD * 2.0
     let a = index(f.old)
     let b = index(f.new)
-    for n in t.notes { if n.a == a && n.b == b { c.y += c.p.words(mut v, PAD, c.y, std.num.min<f32>(wide, 760.0), n.text, 13.0, ink(MUTED), 100u64) + 12.0 } }
+    for n in t.notes { if n.a == a && n.b == b { c.y += c.p.words(mut v, PAD, c.y, std.num.min<f32>(wide, 760.0), n.text, 13.0, c.p.ink(MUTED), 100u64) + 12.0 } }
     let w = s.layout.left(wide - TYPE_JOIN)
     let rw = wide - TYPE_JOIN - w
     let ha: f32 = 0.0
@@ -301,7 +306,7 @@ priv fn Pen.types(mut c: Pen, mut v: ui.View<Msg>, s: State, f: Flow) {
                 if l.a != i || l.b != j { continue }
                 let y0 = ya + l.am.to_f32() * MEMBER + 3.0
                 let y1 = yb + l.bm.to_f32() * MEMBER + 3.0
-                c.p.ribbons.push(Ribbon { x0: PAD + w, x1: PAD + w + TYPE_JOIN, a0: y0, a1: y0 + MEMBER - 6.0, b0: y1, b1: y1 + MEMBER - 6.0, color: hue(l.kind).with_alpha(if l.kind == MOVED { 0.34 } else { 0.5 }) })
+                c.p.ribbons.push(Ribbon { x0: PAD + w, x1: PAD + w + TYPE_JOIN, a0: y0, a1: y0 + MEMBER - 6.0, b0: y1, b1: y1 + MEMBER - 6.0, color: c.p.tint(l.kind, if l.kind == MOVED { 0.34 } else { 0.5 }) })
             }
             c.handle(s, PAD + w, TYPE_JOIN, std.num.max<f32>(ha, hb))
         }
@@ -310,33 +315,33 @@ priv fn Pen.types(mut c: Pen, mut v: ui.View<Msg>, s: State, f: Flow) {
     let code = false
     if a is .Some(i) { for m in t.old[i].members { if m.item is .Some(_) { code = true } } }
     if b is .Some(i) { for m in t.new[i].members { if m.item is .Some(_) { code = true } } }
-    if code { c.p.label(PAD, c.y, 400.0, "Click a changed member to see its code.", plain(12.0), ink(MUTED)) }
+    if code { c.p.label(PAD, c.y, 400.0, "Click a changed member to see its code.", plain(12.0), c.p.ink(MUTED)) }
     c.y += 30.0
 }
 
 pub fn State.draw_detail(s: State, mut v: ui.View<Msg>, at: ui.Rect, scroll: f32, across: f32) -> Sheet {
-    let c = Pen { p: Sheet { at }, y: TOP_PAD - scroll, across, scroll, char_w: v.measure_text("0000000000", mono(12.0)) / 10.0 }
+    let c = Pen { p: Sheet { at, light: s.light() }, y: TOP_PAD - scroll, across, scroll, char_w: v.measure_text("0000000000", mono(12.0)) / 10.0 }
     let .Some(t) = s.current() else {
         let what = if s.doc.looks.is_empty() { "a ribbon" } else { "a sentence or a ribbon" }
         let help = if !s.map_flows(s.mode).is_empty() { "Click $what, or press ] to start reading. The code opens here and the map stays put." } else if s.order(false).is_empty() { "There is no code to draw. The files are listed under the button above." } else { "There is nothing big enough to draw. Press ] to see what changed." }
-        c.p.label(PAD, 18.0, 900.0, help, plain(13.0), ink(MUTED))
+        c.p.label(PAD, 18.0, 900.0, help, plain(13.0), c.p.ink(MUTED))
         return c.p
     }
     match t {
         .Look { i } => {
-            c.y += c.p.words(mut v, PAD, c.y, std.num.min<f32>(at.w - PAD * 2.0, 820.0), s.doc.looks[i].text, 13.5, ink(TEXT), 100u64) + 16.0
+            c.y += c.p.words(mut v, PAD, c.y, std.num.min<f32>(at.w - PAD * 2.0, 820.0), s.doc.looks[i].text, 13.5, c.p.ink(TEXT), 100u64) + 16.0
             for k in s.doc.looks[i].items { c.item(mut v, s, k) }
         }
         .Group { i } => for k in s.doc.groups[i].items { c.item(mut v, s, k) }
         .Item { i } => c.item(mut v, s, i)
         .Flow { i } => c.types(mut v, s, s.flows[i])
         .More { tests } => {
-            c.p.label(PAD, c.y, 900.0, "These files have real edits that are too small to draw.", plain(13.0), ink(MUTED))
+            c.p.label(PAD, c.y, 900.0, "These files have real edits that are too small to draw.", plain(13.0), c.p.ink(MUTED))
             c.y += 30.0
             for g in s.small(tests) { c.group_row(mut v, s, g, .Go { to: .Group { i: g } }) }
         }
         .Names { tests } => {
-            c.p.label(PAD, c.y, 900.0, "Nothing else changed in these files.", plain(13.0), ink(MUTED))
+            c.p.label(PAD, c.y, 900.0, "Nothing else changed in these files.", plain(13.0), c.p.ink(MUTED))
             c.y += 30.0
             for g in s.quiet(tests) {
                 c.group_row(mut v, s, g, .Unfold { id: GROUP_FOLD + g })
@@ -344,10 +349,10 @@ pub fn State.draw_detail(s: State, mut v: ui.View<Msg>, at: ui.Rect, scroll: f32
             }
         }
         .Empty => {
-            c.p.label(PAD, c.y, 1000.0, "These files were renamed, are binary, are empty, or only changed permissions.", plain(13.0), ink(MUTED))
+            c.p.label(PAD, c.y, 1000.0, "These files were renamed, are binary, are empty, or only changed permissions.", plain(13.0), c.p.ink(MUTED))
             c.y += 30.0
             for path in s.doc.empty {
-                c.p.label(PAD + 10.0, c.y, at.w, fit(mut v, path, plain(12.5), at.w - PAD * 2.0 - 10.0, true), plain(12.5), ink(TEXT))
+                c.p.label(PAD + 10.0, c.y, at.w, fit(mut v, path, plain(12.5), at.w - PAD * 2.0 - 10.0, true), plain(12.5), c.p.ink(TEXT))
                 c.y += 24.0
             }
         }

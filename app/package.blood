@@ -7,5 +7,8 @@ Package {
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "regex", source: .Blood }
     ]
-    ffi: Ffi { symbols: ["artery_live_resize"] }
+    ffi: Ffi {
+        symbols: ["artery_live_resize", "CFStringCreateWithCString", "CFPreferencesCopyAppValue", "CFRelease"]
+        macos: Link { frameworks: ["CoreFoundation"] }
+    }
 }

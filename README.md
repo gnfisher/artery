@@ -18,6 +18,7 @@ between the two places instead. Big moves stop looking like big changes, and the
 - **Start with what matters.** One thing to read first, and up to three more after it.
 - **Follow the code.** A ribbon runs from the old lines to the new ones. Wider means more lines. Click it to read them.
 - **Talk while you read.** Your agent can change the window as you chat, and can see what you have open.
+- **Light or dark.** Artery follows your Mac. To pick one yourself, click **Theme** or press `t`.
 
 ## Read the ribbons
 

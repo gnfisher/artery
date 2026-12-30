@@ -264,14 +264,14 @@ priv fn State.node_text(s: State, n: Node, old: bool) -> (str, str, str) {
 priv fn Sheet.mark(mut p: Sheet, mut v: ui.View<Msg>, s: State, r: Rib, x1: f32, x2: f32, y: f32, alpha: f32, dim: bool) {
     let old = r.b is .None
     let h = if old { r.ah } else { r.bh }
-    let color = hue(r.part.kind)
+    let color = p.hue(r.part.kind)
     let a: f32 = if dim { 0.4 } else if s.reviewed(r.target) && !r.lit { 0.3 } else { 1.0 }
     let x = if old { x1 } else { x2 - 4.0 }
-    p.tile(x, y - r.gap, 4.0, r.gap, ink(BG))
+    p.tile(x, y - r.gap, 4.0, r.gap, p.ink(BG))
     // The file goes on across the gap.
-    if r.gap > 2.0 { p.tile(x + 1.5, y - r.gap, 1.0, r.gap, ink(MUTED)) }
-    p.tile(x, y, 4.0, h, ui.Color.over_srgb(ink(BG), color, a))
-    let band = Ribbon { x0: x1 + 6.0, x1: x2 - 6.0, a0: y, a1: y + h, b0: y, b1: y + h, color: color.with_alpha(alpha), fade: if old { .Right } else { .Left } }
+    if r.gap > 2.0 { p.tile(x + 1.5, y - r.gap, 1.0, r.gap, p.ink(MUTED)) }
+    p.tile(x, y, 4.0, h, ui.Color.over_srgb(p.ink(BG), color, a))
+    let band = Ribbon { x0: x1 + 6.0, x1: x2 - 6.0, a0: y, a1: y + h, b0: y, b1: y + h, color: p.tint(r.part.kind, alpha), fade: if old { .Right } else { .Left } }
     let mid = (x1 + x2) * 0.5
     p.ribbons.push(band)
     // Only the half that is easy to see can be clicked.
@@ -281,12 +281,12 @@ priv fn Sheet.mark(mut p: Sheet, mut v: ui.View<Msg>, s: State, r: Rib, x1: f32,
     if h >= 14.0 {
         let room = (x2 - x1) * 0.36
         let name = fit(mut v, r.part.name, plain(11.5), room, false)
-        p.label(if old { x1 + 16.0 } else { x2 - 16.0 - room }, y + h * 0.5 - 8.0, room, name, if old { plain(11.5) } else { ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right) }, ink(if r.lit { BG } else if dim { MUTED } else { TEXT }))
+        p.label(if old { x1 + 16.0 } else { x2 - 16.0 - room }, y + h * 0.5 - 8.0, room, name, if old { plain(11.5) } else { ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right) }, if r.lit { p.ink_on(r.part.kind) } else { p.ink(if dim { MUTED } else { TEXT }) })
     }
 }
 
 pub fn State.draw_map(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect, scroll: f32) -> Sheet {
-    let p = Sheet { at, full: m.h }
+    let p = Sheet { at, light: s.light(), full: m.h }
     let side = std.num.min<f32>(260.0, at.w * 0.24)
     let x1 = side
     let x2 = at.w - side
@@ -304,13 +304,13 @@ pub fn State.draw_map(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect, scroll
             let under = "$size, "
             under.push(fit(mut v, more, plain(11.0), room - v.measure_text(under, plain(11.0)) - 4.0, true))
             if old {
-                p.tile(x1, y, 4.0, n.h, ink(MUTED))
-                p.label(20.0, top, room, name, left, ink(TEXT))
-                p.label(20.0, top + 16.0, room, under, left_small, ink(MUTED))
+                p.tile(x1, y, 4.0, n.h, p.ink(MUTED))
+                p.label(20.0, top, room, name, left, p.ink(TEXT))
+                p.label(20.0, top + 16.0, room, under, left_small, p.ink(MUTED))
             } else {
-                p.tile(x2 - 4.0, y, 4.0, n.h, ink(MUTED))
-                p.label(x2 + 8.0, top, room, name, plain(12.5), ink(TEXT))
-                p.label(x2 + 8.0, top + 16.0, room, under, plain(11.0), ink(MUTED))
+                p.tile(x2 - 4.0, y, 4.0, n.h, p.ink(MUTED))
+                p.label(x2 + 8.0, top, room, name, plain(12.5), p.ink(TEXT))
+                p.label(x2 + 8.0, top + 16.0, room, under, plain(11.0), p.ink(MUTED))
             }
         }
     }
@@ -324,14 +324,14 @@ pub fn State.draw_map(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect, scroll
             let ay = r.ay - scroll
             let by = r.by - scroll
             let dim = m.any_lit && !r.lit
-            let color = hue(r.part.kind).with_alpha(strength(s, m, r))
+            let color = p.tint(r.part.kind, strength(s, m, r))
             let shape = Ribbon { x0: x1 + 6.0, x1: x2 - 6.0, a0: ay, a1: ay + r.ah, b0: by, b1: by + r.bh, color }
             p.ribbons.push(shape)
             p.hits.push(Hit { act: r.act, shape, slack: 4.0 })
             if r.bh >= 14.0 {
                 let room = (x2 - x1) * 0.56
                 let name = fit(mut v, r.part.name, plain(11.5), room, false)
-                p.label(x2 - 16.0 - room, by + r.bh * 0.5 - 8.0, room, name, ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), ink(if r.lit && r.part.kind != MOVED { BG } else if dim { MUTED } else { TEXT }))
+                p.label(x2 - 16.0 - room, by + r.bh * 0.5 - 8.0, room, name, ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), if r.lit { p.ink_on(r.part.kind) } else { p.ink(if dim { MUTED } else { TEXT }) })
             }
         }
     }

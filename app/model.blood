@@ -101,6 +101,7 @@ pub enum Act {
     Back
     Forward
     Copy
+    Shade
     Site
     Source { item: u64, quiet: bool, block: u64, new: bool }
     /// The divider under the map.
@@ -109,13 +110,17 @@ pub enum Act {
     Split
 }
 
-/// How the reader divided the window. Kept for the next one.
+@derive(Copy, Eq, std.Json)
+pub enum Shade { System, Light, Dark }
+
+/// How the reader set up the window. Kept for the next one.
 @derive(Copy, Eq, std.Json)
 pub struct Layout {
     /// Height of the map in points. 0 lets the window decide.
     map: f32 = 0.0
     /// Share of the width that goes to the code before the change.
     split: f32 = 0.5
+    shade: Shade = .System
 }
 
 /// Width of the left card when `room` is shared by two. Neither gets too narrow to read.
@@ -154,6 +159,8 @@ pub struct State {
     unfolded: std.Set<u64>
     hover: Act = .None
     layout: Layout = Layout {}
+    /// The Mac itself is set to light.
+    mac_light: bool = false
     /// The divider being dragged, and how far from its edge the pointer took hold.
     grab: Act = .None
     grip: f32 = 0.0
@@ -643,6 +650,16 @@ pub fn State.progress(s: State) -> (u64, u64) {
 
 pub fn State.is_kept(s: State, t: Target) -> bool { s.kept.contains(t) }
 
+pub fn State.light(s: State) -> bool {
+    match s.layout.shade { .System => s.mac_light, .Light => true, .Dark => false }
+}
+
+/// Leaves System for the appearance that is not showing, so the first press always changes something.
+priv fn State.next_shade(s: State) -> Shade {
+    let (same, other): (Shade, Shade) = if s.mac_light { (.Light, .Dark) } else { (.Dark, .Light) }
+    if s.layout.shade == .System { other } else if s.layout.shade == other { same } else { .System }
+}
+
 pub fn State.act(mut s: State, a: Act) {
     match a {
         .None => {}
@@ -687,6 +704,7 @@ pub fn State.act(mut s: State, a: Act) {
             for p in s.places(t) { text.push("$p\n") }
             s.copy = move text
         }
+        .Shade => s.layout.shade = s.next_shade()
         .Site => s.visit = s.doc.url.clone()
         .Source { item, quiet, block, new } => {
             let it: view Item = s.doc.items[item]

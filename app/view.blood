@@ -78,8 +78,12 @@ pub fn on(mut s: State, m: Msg) {
 }
 
 priv fn State.draw_top(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
-    let p = Sheet { at }
+    let p = Sheet { at, light: s.light() }
     let x = at.w - PAD
+    let shade = match s.layout.shade { .System => "Theme: system", .Light => "Theme: light", .Dark => "Theme: dark" }
+    x -= v.measure_text(shade, plain(12.0)) + 20.0
+    let _ = p.button(mut v, x, 13.0, shade, .Shade, s.hover, false)
+    x -= 14.0
     let modes: Vec<Mode> = []
     for m in [Mode.Files, Mode.Types, Mode.Tests] { if s.has(m) { modes.push(m) } }
     if modes.len() > 1 {
@@ -94,26 +98,26 @@ priv fn State.draw_top(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
     let (n, of) = s.progress()
     let progress = "$n of $of reviewed"
     x -= v.measure_text(progress, plain(12.0)) + 14.0
-    p.label(x, 18.0, 200.0, progress, plain(12.0), ink(MUTED))
+    p.label(x, 18.0, 200.0, progress, plain(12.0), p.ink(MUTED))
     let facts = "${s.doc.removed} removed, ${s.doc.added} added in ${many(s.doc.files, "file")}"
     let fw = v.measure_text(facts, plain(12.0))
     let lw = if s.doc.link.is_empty() { 0.0 } else { v.measure_text(s.doc.link, plain(12.0)) + 12.0 }
     let room = std.num.max<f32>(x - TITLE_X - fw - lw - 40.0, 120.0)
     let title = fit(mut v, s.doc.title, strong(15.0), room, false)
-    p.label(TITLE_X, 15.0, room + 20.0, title, strong(15.0), ink(TEXT))
+    p.label(TITLE_X, 15.0, room + 20.0, title, strong(15.0), p.ink(TEXT))
     let fx = TITLE_X + v.measure_text(title, strong(15.0)) + 16.0
     if lw > 0.0 {
-        p.label(fx, 18.0, lw, s.doc.link, plain(12.0), ink(ACCENT))
+        p.label(fx, 18.0, lw, s.doc.link, plain(12.0), p.ink(ACCENT))
         p.click(fx - 4.0, 11.0, lw, 30.0, .Site)
     }
     let last = if s.problem.is_empty() { facts } else { s.problem.clone() }
-    p.label(fx + lw, 18.0, x - fx - lw, last, plain(12.0), if s.problem.is_empty() { ink(MUTED) } else { hue(REWORK) })
+    p.label(fx + lw, 18.0, x - fx - lw, last, plain(12.0), if s.problem.is_empty() { p.ink(MUTED) } else { p.hue(REWORK) })
     p
 }
 
 /// The one thing to read first, and up to three more beside it.
 priv fn State.draw_looks(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
-    let p = Sheet { at }
+    let p = Sheet { at, light: s.light() }
     let n = s.doc.looks.len()
     if n == 0 { return p }
     let here = s.current()
@@ -123,9 +127,9 @@ priv fn State.draw_looks(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
     let on = here == .Some(Target.Look { i: 0 })
     p.panel(PAD, 0.0, w, at.h, if on { SELECTED } else if s.hover == act { HOVER } else { PANEL }, if on { TEXT } else { MUTED }, 2.0)
     p.click(PAD, 0.0, w, at.h, act)
-    p.label(PAD + 16.0, 9.0, 300.0, if s.reviewed(.Look { i: 0 }) { "Look here first - reviewed" } else { "Look here first" }, plain(11.5), ink(MUTED))
-    p.label(PAD + 16.0, 25.0, w - 32.0, fit(mut v, s.doc.looks[0].title, strong(19.0), w - 32.0, false), strong(19.0), ink(TEXT))
-    let _ = p.words(mut v, PAD + 16.0, 53.0, w - 32.0, s.doc.looks[0].short, 12.5, ink(MUTED), 2u64)
+    p.label(PAD + 16.0, 9.0, 300.0, if s.reviewed(.Look { i: 0 }) { "Look here first - reviewed" } else { "Look here first" }, plain(11.5), p.ink(MUTED))
+    p.label(PAD + 16.0, 25.0, w - 32.0, fit(mut v, s.doc.looks[0].title, strong(19.0), w - 32.0, false), strong(19.0), p.ink(TEXT))
+    let _ = p.words(mut v, PAD + 16.0, 53.0, w - 32.0, s.doc.looks[0].short, 12.5, p.ink(MUTED), 2u64)
     let x = PAD + w + 14.0
     let sw = wide - w - 14.0
     let each = (at.h - 6.0 * (n.to_f32() - 2.0)) / std.num.max<f32>(n.to_f32() - 1.0, 1.0)
@@ -137,15 +141,15 @@ priv fn State.draw_looks(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
         p.panel(x, y, sw, each, if on { SELECTED } else if s.hover == act { HOVER } else { PANEL }, if on { MUTED } else { RULE }, 1.0)
         p.click(x, y, sw, each, act)
         let room = sw - 24.0 - if done { 70.0 } else { 0.0 }
-        p.label(x + 12.0, y + each * 0.5 - 9.0, room, fit(mut v, s.doc.looks[i].title, plain(13.0), room, false), plain(13.0), ink(TEXT))
-        if done { p.label(x, y + each * 0.5 - 8.0, sw - 12.0, "Reviewed", ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), ink(MUTED)) }
+        p.label(x + 12.0, y + each * 0.5 - 9.0, room, fit(mut v, s.doc.looks[i].title, plain(13.0), room, false), plain(13.0), p.ink(TEXT))
+        if done { p.label(x, y + each * 0.5 - 8.0, sw - 12.0, "Reviewed", ui.Font.aligned(11.5, ui.FACE_REGULAR, ui.TextAlign.Right), p.ink(MUTED)) }
     }
     p
 }
 
 /// Under the map: what the colours mean, or what the pointer is on, and what was not drawn.
 priv fn State.draw_legend(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect) -> Sheet {
-    let p = Sheet { at }
+    let p = Sheet { at, light: s.light() }
     let x = PAD
     let title = ""
     let l = 0u64
@@ -169,17 +173,17 @@ priv fn State.draw_legend(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect) ->
     if !kinds.is_empty() {
         let about = "${if s.mode == .Types { many(std.num.max<u64>(l, n), "member") } else { "$l removed, $n added" }}. ${std.text.join(kinds, ", ")}"
         title = fit(mut v, title, strong(12.0), at.w - PAD * 2.0 - 12.0 - v.measure_text(about, plain(12.0)), false)
-        p.label(x, 9.0, at.w, title, strong(12.0), ink(TEXT))
+        p.label(x, 9.0, at.w, title, strong(12.0), p.ink(TEXT))
         x += v.measure_text(title, strong(12.0)) + 12.0
-        p.label(x, 9.0, at.w, about, plain(12.0), ink(MUTED))
+        p.label(x, 9.0, at.w, about, plain(12.0), p.ink(MUTED))
         return p
     }
     for k in 0..6u64 {
         let used = false
         for r in m.ribs { if r.part.kind == k { used = true } }
         if !used { continue }
-        p.tiles.push(Tile { at: ui.Rect.new(x, 13.0, 9.0, 9.0), fill: hue(k), radius: 2.0, edge_color: hue(k) })
-        p.label(x + 14.0, 9.0, 200.0, KINDS[k], plain(12.0), ink(MUTED))
+        p.tiles.push(Tile { at: ui.Rect.new(x, 13.0, 9.0, 9.0), fill: p.hue(k), radius: 2.0, edge_color: p.hue(k) })
+        p.label(x + 14.0, 9.0, 200.0, KINDS[k], plain(12.0), p.ink(MUTED))
         x += v.measure_text(KINDS[k], plain(12.0)) + 30.0
     }
     if s.mode == .Types { return p }
@@ -197,7 +201,7 @@ priv fn State.draw_legend(s: State, mut v: ui.View<Msg>, m: Map, at: ui.Rect) ->
         let _ = p.button(mut v, rx, 4.0, name, .Go { to: t }, s.hover, s.current() == .Some(t))
         rx -= 6.0
     }
-    if !links.is_empty() && rx > x + 80.0 { p.label(rx - 74.0, 9.0, 80.0, "Not drawn", plain(12.0), ink(MUTED)) }
+    if !links.is_empty() && rx > x + 80.0 { p.label(rx - 74.0, 9.0, 80.0, "Not drawn", plain(12.0), p.ink(MUTED)) }
     p
 }
 
@@ -206,29 +210,29 @@ priv fn Sheet.more(mut p: Sheet, scroll: f32) {
     let max = p.full - p.at.h
     if max < 1.0 { return }
     let size = std.num.max<f32>(p.at.h * p.at.h / p.full, 24.0)
-    p.tiles.push(Tile { at: ui.Rect.new(p.at.w - 7.0, (p.at.h - size) * scroll / max, 4.0, size), fill: ink(RULE), radius: 2.0, edge_color: ink(RULE) })
+    p.tiles.push(Tile { at: ui.Rect.new(p.at.w - 7.0, (p.at.h - size) * scroll / max, 4.0, size), fill: p.ink(RULE), radius: 2.0, edge_color: p.ink(RULE) })
     for i in 0..8 {
         let a = (i + 1).to_f32() / 8.0 * 0.85
         for (cut, y) in [(scroll > 1.0, 21.0 - i.to_f32() * 3.0), (scroll < max - 1.0, p.at.h - 24.0 + i.to_f32() * 3.0)] {
-            if cut { p.ribbons.push(Ribbon { x0: 0.0, x1: p.at.w - 10.0, a0: y, a1: y + 3.0, b0: y, b1: y + 3.0, color: ink(BG).with_alpha(a), curved: false }) }
+            if cut { p.ribbons.push(Ribbon { x0: 0.0, x1: p.at.w - 10.0, a0: y, a1: y + 3.0, b0: y, b1: y + 3.0, color: p.ink(BG).with_alpha(a), curved: false }) }
         }
     }
 }
 
 /// The line between the map and the code, which can be dragged.
 priv fn State.draw_shelf(s: State, at: ui.Rect) -> Sheet {
-    let p = Sheet { at }
+    let p = Sheet { at, light: s.light() }
     let on = s.grab == .Shelf || (s.grab == .None && s.hover == .Shelf)
     let mid = at.h * 0.5
-    p.tile(0.0, mid, at.w, 1.0, ink(if on { GRIP_INK } else { RULE }))
-    let grip = ink(if on { TEXT } else { GRIP_INK })
+    p.tile(0.0, mid, at.w, 1.0, p.ink(if on { GRIP_INK } else { RULE }))
+    let grip = p.ink(if on { TEXT } else { GRIP_INK })
     p.tiles.push(Tile { at: ui.Rect.new(at.w * 0.5 - 15.0, mid - 1.5, 30.0, 4.0), fill: grip, radius: 2.0, edge_color: grip })
     p.click(0.0, 0.0, at.w, at.h, .Shelf)
     p
 }
 
 priv fn State.draw_bar(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
-    let p = Sheet { at }
+    let p = Sheet { at, light: s.light() }
     let .Some(t) = s.current() else { return p }
     let x = at.w - PAD
     let buttons: Vec<(Act, str, bool)> = []
@@ -245,29 +249,29 @@ priv fn State.draw_bar(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
     if s.at + 1 < s.visits.len() { left += p.button(mut v, left, 6.0, ">", .Forward, s.hover, false) + 6.0 }
     if left > PAD { left += 6.0 }
     let room = std.num.max<f32>(x - left - 12.0, 60.0)
-    p.label(left, 6.0, room + 10.0, fit(mut v, s.title(t), strong(17.0), room, false), strong(17.0), ink(TEXT))
+    p.label(left, 6.0, room + 10.0, fit(mut v, s.title(t), strong(17.0), room, false), strong(17.0), p.ink(TEXT))
     p
 }
 
 priv fn State.draw_foot(s: State, mut v: ui.View<Msg>, at: ui.Rect) -> Sheet {
-    let p = Sheet { at }
-    p.tile(0.0, 0.0, at.w, at.h, ink(PANEL))
-    let keys = "] next   [ previous   r reviewed   k keep   c copy   esc close"
+    let p = Sheet { at, light: s.light() }
+    p.tile(0.0, 0.0, at.w, at.h, p.ink(PANEL))
+    let keys = "] next   [ previous   r reviewed   k keep   c copy   t theme   esc close"
     let kw = v.measure_text(keys, plain(11.5))
-    p.label(at.w - PAD - kw, 6.0, kw + 10.0, keys, plain(11.5), ink(MUTED))
+    p.label(at.w - PAD - kw, 6.0, kw + 10.0, keys, plain(11.5), p.ink(MUTED))
     let x = PAD
     if s.kept.is_empty() { return p }
-    p.label(x, 6.0, 60.0, "Kept", plain(11.5), ink(MUTED))
+    p.label(x, 6.0, 60.0, "Kept", plain(11.5), p.ink(MUTED))
     x += 40.0
     for i in 0..s.kept.len() {
         let name = fit(mut v, s.title(s.kept[i]), plain(12.0), 190.0, false)
         let w = v.measure_text(name, plain(12.0))
         if x + w + 40.0 > at.w - PAD - kw { break }
         let act = Act.Go { to: s.kept[i] }
-        p.label(x, 5.0, w + 6.0, name, plain(12.0), ink(if s.hover == act || s.current() == .Some(s.kept[i]) { TEXT } else { ACCENT }))
+        p.label(x, 5.0, w + 6.0, name, plain(12.0), p.ink(if s.hover == act || s.current() == .Some(s.kept[i]) { TEXT } else { ACCENT }))
         p.click(x - 4.0, 0.0, w + 8.0, at.h, act)
         let drop = Act.Drop { i }
-        p.label(x + w + 8.0, 5.0, 14.0, "x", plain(11.5), ink(if s.hover == drop { TEXT } else { MUTED }))
+        p.label(x + w + 8.0, 5.0, 14.0, "x", plain(11.5), p.ink(if s.hover == drop { TEXT } else { MUTED }))
         p.click(x + w + 4.0, 0.0, 16.0, at.h, drop)
         x += w + 34.0
     }
@@ -285,6 +289,7 @@ priv fn bind(mut v: ui.View<Msg>, page: f32, from: f32, max: f32, side: f32) {
     v.key(char(114u32), none, .Do { act: .Review })
     v.key(char(107u32), none, .Do { act: .Keep })
     v.key(char(99u32), none, .Do { act: .Copy })
+    v.key(char(116u32), none, .Do { act: .Shade })
     v.key(char(49u32), none, .Do { act: .Mode { to: .Files } })
     v.key(char(50u32), none, .Do { act: .Mode { to: .Types } })
     v.key(char(51u32), none, .Do { act: .Mode { to: .Tests } })
@@ -343,13 +348,13 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     }
     if max > 0.0 {
         let size = std.num.max<f32>(body_h * body_h / body.full, 24.0)
-        body.tiles.push(Tile { at: ui.Rect.new(w - 7.0, (body_h - size) * scroll / max, 4.0, size), fill: ink(RULE), radius: 2.0, edge_color: ink(RULE) })
+        body.tiles.push(Tile { at: ui.Rect.new(w - 7.0, (body_h - size) * scroll / max, 4.0, size), fill: body.ink(RULE), radius: 2.0, edge_color: body.ink(RULE) })
     }
     sheets.push(move body)
     sheets.push(s.draw_foot(mut v, ui.Rect.new(0.0, h - FOOT, w, FOOT)))
 
     bind(mut v, std.num.max<f32>(body_h - 40.0, 40.0), scroll, max, side)
-    let root = v.style(ui.Style { bg: .Some(ink(BG)), clip_children: true })
+    let root = v.style(ui.Style { bg: .Some(BG.ink(s.light())), clip_children: true })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         v.col("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             let y: f32 = 0.0
