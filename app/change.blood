@@ -56,7 +56,7 @@ fn Change.load(mut c: Change, end: End, path: str) needs { std.sys.Process, std.
     if known is .Some(_) { return }
     let lines = c.opened.repo.text(if end == .Old { c.opened.base } else { c.opened.head }, path)?
     let at = c.texts.len()
-    c.texts.push(Text { imports: import_blocks(lines), lines })
+    c.texts.push(Text { imports: import_blocks(path, lines), lines })
     let _ = if end == .Old { c.old_texts.insert(path.clone(), at) } else { c.new_texts.insert(path.clone(), at) }
 }
 
@@ -84,9 +84,9 @@ fn Change.changed(c: Change, end: End, path: str, n: u64) -> bool {
     false
 }
 
-fn Change.same_file(c: Change, p: Part) -> bool {
-    if p.old.is_empty() || p.new.is_empty() { return false }
-    if c.file_at(.Old, p.old) is .Some(i) { c.diff.files[i].new == p.new } else { false }
+fn Change.same_file(c: Change, old: str, new: str) -> bool {
+    if old.is_empty() || new.is_empty() { return false }
+    if c.file_at(.Old, old) is .Some(i) { c.diff.files[i].new == new } else { false }
 }
 
 /// The narrowest move holding a line, so a line in two ranges is counted once.
@@ -99,7 +99,7 @@ fn Change.mover(c: Change, end: End, path: str, n: u64) -> Option<u64> {
         if !r.has(n) { continue }
         if if end == .Old { p.old != path } else { p.new != path } { continue }
         // Of two equal ranges, prefer the one that crosses files.
-        let size = r.len() * 2 + if c.same_file(p) { 1u64 } else { 0u64 }
+        let size = r.len() * 2 + if c.same_file(p.old, p.new) { 1u64 } else { 0u64 }
         if best == .None || size < least {
             best = .Some(p.item)
             least = size
@@ -136,9 +136,11 @@ fn Change.panel(c: Change, old: str, was: Run, new: str, now: Run) -> Panel {
     let start = Twin { a: 0u64, b: 0u64 }
     let run = 0u64
     let twins: Vec<Twin> = if was.is_empty() || now.is_empty() { [] } else { c.rules.align(a, b) }
+    let strict = indent_matters(new)
+    let usual: i64 = if !strict || c.same_file(old, new) { 0 } else { usual_shift(a, b, twins) }
     for t in twins {
         let m = c.rules.mark(a[t.a], b[t.b])
-        if m.state == RENAMED && old == new && indent_matters(new) && indent(a[t.a]) != indent(b[t.b]) { m.state = CHANGED }
+        if strict && !is_blank(a[t.a]) && shift(a[t.a], b[t.b]) != usual { m.state = CHANGED }
         left[t.a].state = m.state
         left[t.a].pieces = m.old.clone()
         right[t.b].state = m.state
@@ -369,15 +371,22 @@ fn Change.gather(mut c: Change, moves: [Move]) needs { std.sys.Process, std.sys.
     }
     c.sort_lines()?
     for i in 0..moves.len() {
-        c.things[i].was = c.things[i].removed
-        c.things[i].now = c.things[i].added
-        for p in c.parts {
-            if p.item != i || !c.same_file(p) || p.old == p.new { continue }
-            c.things[i].was = std.num.max(c.things[i].was, p.was.len())
-            c.things[i].now = std.num.max(c.things[i].now, p.now.len())
-        }
+        c.things[i].was = c.things[i].removed + c.carried(.Old, i)
+        c.things[i].now = c.things[i].added + c.carried(.New, i)
     }
     c.check_all_there()?
+}
+
+/// Lines of a move that went to a renamed file as they were, so Git does not count them.
+fn Change.carried(c: Change, end: End, item: u64) -> u64 {
+    let seen = std.Set.new<str>()
+    for p in c.parts {
+        if p.item != item || p.old == p.new || !c.same_file(p.old, p.new) { continue }
+        let path: view str = if end == .Old { p.old } else { p.new }
+        let r = if end == .Old { p.was } else { p.now }
+        for n in r.from..r.to { if !c.changed(end, path, n) && c.mover(end, path, n) == .Some(item) { let _ = seen.insert("$path:$n") } }
+    }
+    seen.len()
 }
 
 /// Gives every changed line to the move that covers it, or to what is left of its file.

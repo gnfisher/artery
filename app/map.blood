@@ -75,6 +75,7 @@ priv fn Map.fit(mut m: Map, columns: [Vec<u64>], scale: f32) {
     let y: [f32; 2] = [4.0, 4.0]
     let clear: [f32; 2] = [0.0, 0.0]
     let next: [u64; 2] = [0, 0]
+    for r in mut m.ribs { r.gap = 0.0 }
     while next[0] < columns[0].len() || next[1] < columns[1].len() {
         let c: u64 = if next[1] >= columns[1].len() || (next[0] < columns[0].len() && y[0] <= y[1]) { 0 } else { 1 }
         let old = c == 0

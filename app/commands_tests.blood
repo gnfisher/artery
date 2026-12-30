@@ -425,8 +425,14 @@ test "edits that look like imports or spacing are still shown" {
         write("$dir/after/order.go", "\tcharge(card)\n\tsave(card)\n")?
         write("$dir/before/names.go", "import (\n\t\"os\"\n)\n\nif a {\n\tgo(b)\n}\n")?
         write("$dir/after/names.go", "import (\n\t\"io\"\n)\n\n// Why not.\nif a {\n\t\tgo(b)\n}\n")?
+        write("$dir/before/lazy.js", "import(\n  \"./plugin.js\").then(start);\ncharge(10);\n")?
+        write("$dir/after/lazy.js", "import(\n  \"./plugin.js\").then(start);\ncharge(20);\n")?
+        write("$dir/before/now.js", "import(\"./plugin.js\").then(p => p.charge(10));\n")?
+        write("$dir/after/now.js", "import(\"./plugin.js\").then(p => p.charge(20));\n")?
+        write("$dir/before/tight.go", "import (\n\t\"os\")\n\nvar rate = 10\n")?
+        write("$dir/after/tight.go", "import (\n\t\"os\")\n\nvar rate = 20\n")?
         let d = ready(folders(dir, "")?)?.doc("", 1)?
-        assert d.groups.len() == 5
+        assert d.groups.len() == 8
         for g in d.groups { assert g.quiet == (g.new == "names.go") }
     }
 }
@@ -446,6 +452,53 @@ test "a move in a renamed file is as wide as the code that went across" {
         assert (d.items[at].was, d.items[at].now) == (60u64, 60u64)
         // One line in 60 is different, so this is not a plain move.
         assert d.items[at].kind == artery.LIGHT
+    }
+}
+
+test "every part of a move in a renamed file is counted, and only once" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        write("$dir/before/old.go", steps(0, 60))?
+        write("$dir/after/new.go", steps(0, 60))?
+        let p = ready(folders(dir, ", \"moves\": [{\"id\": \"m\", \"title\": \"M\", \"from\": [\"old.go:1-10\", \"old.go:21-30\", \"old.go:21-30\"], \"to\": [\"new.go:1-10\", \"new.go:21-30\", \"new.go:21-30\"]}]")?)?
+        let d = p.doc("", 1)?
+        let at = d.items.find_index { i => i.id == "m" } ?? 99
+        assert (d.items[at].was, d.items[at].now) == (20u64, 20u64)
+    }
+}
+
+/// The new lines of a move that the reader is told were edited.
+priv fn edited(d: artery.Doc, id: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in d.items {
+        if i.id != id { continue }
+        for b in i.blocks { if b.new is .Some(side) { for l in side.lines { if l.state == CHANGED { out.push(l.n) } } } }
+    }
+    out
+}
+
+test "a Python line that left its block while it moved is shown as edited" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        let body = ""
+        for i in 0..12 { body.push("    step$i(alpha, beta, $i)\n") }
+        write("$dir/before/old.py", "if ready:\n$body    charge(card)\n")?
+        write("$dir/after/new.py", "if ready:\n${body}charge(card)\n")?
+        write("$dir/before/one.py", "keep = 1\nif ready:\n$body    pay(card)\n    done(card)\n")?
+        write("$dir/after/one.py", "keep = 1\n")?
+        // The whole block went one level deeper, except the line that pays.
+        let deeper = std.text.replace(body, "    step", "        step")
+        write("$dir/before/two.py", "class Desk:\n    size = 2\n")?
+        write("$dir/after/two.py", "class Desk:\n    size = 2\n    if ready:\n$deeper    pay(card)\n        done(card)\n")?
+        let d = ready(folders(dir, ", \"moves\": [{\"id\": \"name\", \"title\": \"N\", \"from\": \"old.py:1-14\", \"to\": \"new.py:1-14\"}, {\"id\": \"file\", \"title\": \"F\", \"from\": \"one.py:2-16\", \"to\": \"two.py:3-17\"}]")?)?.doc("", 1)?
+        assert edited(d, "name") == [14u64]
+        assert edited(d, "file") == [16u64]
     }
 }
 

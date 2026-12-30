@@ -142,6 +142,7 @@ priv fn window(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Proces
             shared = saved
             l.s.layout.shade = saved
             kept.shade = saved
+            l.scene.invalidate()
         }
         if l.s.light() != light {
             light = !light
@@ -151,7 +152,7 @@ priv fn window(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Proces
         if open { l.step() }
         let _ = l.sh.set_cursor(cursor(l.s))
         if l.s.grab == .None && l.s.layout != kept {
-            write_layout(dir, l.s.layout)
+            write_layout(dir, l.s.layout.onto(kept, read_layout(dir)))
             kept = l.s.layout
             shared = read_layout(dir).shade
         }

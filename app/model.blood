@@ -123,6 +123,15 @@ pub struct Layout {
     shade: Shade = .System
 }
 
+/// The saved layout with only what this window changed since `before`, so two open windows do not undo each other.
+pub fn Layout.onto(l: Layout, before: Layout, saved: Layout) -> Layout {
+    Layout {
+        map: if l.map != before.map { l.map } else { saved.map }
+        split: if l.split != before.split { l.split } else { saved.split }
+        shade: if l.shade != before.shade { l.shade } else { saved.shade }
+    }
+}
+
 /// Width of the left card when `room` is shared by two. Neither gets too narrow to read.
 pub fn Layout.left(l: Layout, room: f32) -> f32 {
     let least = std.num.min<f32>(LEAST_CARD, room * 0.5)
@@ -330,7 +339,7 @@ priv fn add_member(mut out: Vec<Flow>, old: str, new: str, kind: u64, name: str,
         if out[at].parts[i].kind == kind {
             out[at].parts[i].old += l
             out[at].parts[i].new += r
-            if l + r > 1 || old.is_empty() || new.is_empty() { out[at].parts[i].name.push(", $name") }
+            if r > 0 || new.is_empty() { out[at].parts[i].name.push(", $name") }
             for x in items { out[at].parts[i].items.push(x) }
             return
         }
@@ -597,7 +606,7 @@ priv fn State.open_at(mut s: State, t: Target, item: Option<u64>) {
         s.visits.push(Visit { target: t, y: 0.0, item, seek: item is .Some(_) })
         s.at = s.visits.len() - 1
         s.side = 0.0
-    }
+    } else if item is .Some(_) { s.visits[s.at].seek = true }
     s.cleared = false
     s.copied = false
     s.follow = true

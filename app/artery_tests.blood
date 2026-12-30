@@ -310,6 +310,28 @@ test "several deleted and new parts of one file take turns and keep their order"
     for n in m.new { for k in n.ribs { assert m.ribs[k].by >= n.y && m.ribs[k].by + m.ribs[k].bh <= n.y + n.h + 0.01 } }
 }
 
+test "the gap above a part never covers the part before it" {
+    let d = sample()
+    d.items = [item(0, "move", REWORK), item(1, "gone", GONE), item(2, "new", NEW)]
+    for (i, was, now) in [(0u64, 30u64, 5u64), (1, 40, 0), (2, 0, 40)] {
+        d.items[i].was = was
+        d.items[i].now = now
+    }
+    d.looks = []
+    d.groups = [pair("a.go", "b.go", 0, false), pair("a.go", "", 1, false), pair("", "c.go", 2, false)]
+    let s = State.open(move d)
+    for room in 100..400 {
+        let m = s.map(room.to_f32())
+        for n in m.old {
+            for k in n.ribs { for j in n.ribs {
+                let r: view Rib = m.ribs[k]
+                let q: view Rib = m.ribs[j]
+                assert j == k || q.ay >= r.ay || q.ay + q.ah <= r.ay - r.gap + 1.01
+            } }
+        }
+    }
+}
+
 test "the map fits the height it is given" {
     let s = State.open(sample())
     for room in [150.0f32, 260.0, 420.0] {
@@ -361,6 +383,30 @@ test "panel sizes are kept for the next window, and a broken file gives the usua
     }
 }
 
+test "two open windows do not undo each other's sizes" {
+    let before = Layout {}
+    let other = Layout { map: 310.0, split: 0.6 }
+    assert (Layout { shade: .Dark }).onto(before, other) == (Layout { map: 310.0, split: 0.6, shade: .Dark })
+    assert (Layout { split: 0.7 }).onto(before, other) == (Layout { map: 310.0, split: 0.7 })
+}
+
+priv fn field(name: str) -> Member { Member { name: name.clone(), note: "", item: .None } }
+
+test "a member split in two is named by both" {
+    let d = sample()
+    d.types = .Some(Types {
+        old: [Type { id: "a", name: "A", kind: "struct", does: [], members: [field("whole")] }]
+        new: [Type { id: "b", name: "B", kind: "struct", does: [], members: [field("first"), field("second")] }]
+        links: [Link { a: 0, am: 0, b: 0, bm: 0, kind: MOVED, items: [] }, Link { a: 0, am: 0, b: 0, bm: 1, kind: MOVED, items: [] }]
+        notes: []
+    })
+    let s = State.open(move d)
+    let f = s.map_flows(.Types)
+    assert f.len() == 1 && f[0].parts.len() == 1
+    assert f[0].parts[0].name == "first, second"
+    assert (f[0].parts[0].old, f[0].parts[0].new) == (1u64, 2u64)
+}
+
 test "the theme follows the Mac until one is chosen, and the first press always changes it" {
     for mac in [false, true] {
         let s = State.open(sample())
@@ -392,6 +438,10 @@ test "one of two moves between the same files opens by itself, and scrolling sta
     on(mut s, .Detail { dy: 60.0, dx: 0.0, from: 500.0, max: 2000.0, side: 0.0 })
     on(mut s, .Detail { dy: 60.0, dx: 0.0, from: 560.0, max: 2000.0, side: 0.0 })
     assert s.scroll() == 620.0
+    // Clicking it again goes back to its start.
+    s.act(m.ribs[1].act)
+    on(mut s, .Detail { dy: 60.0, dx: 0.0, from: 500.0, max: 2000.0, side: 0.0 })
+    assert s.scroll() == 560.0
     s.go(.Group { i: 0 })
     assert s.lit_now() == [0u64, 1u64]
 }
