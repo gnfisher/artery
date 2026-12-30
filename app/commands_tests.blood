@@ -224,6 +224,36 @@ test "a folder inside the repository and the reader's diff settings give the sam
     }
 }
 
+test "lines are counted as GitHub counts them when Git could match them two ways" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        write("$dir/config", "[diff]\n\tcontext = 0\n\tsuppressBlankEmpty = true\n")?
+        std.sys.Env.Test.set("GIT_CONFIG_GLOBAL", "$dir/config")
+        let _ = shell(dir, "mkdir before after; { seq 1000 1199; yes x | head -15; } > tail; { echo x; cat tail; } > before/a; { printf 'a\\nb\\nx\\nc\\nd\\ne\\nf\\ng\\n'; cat tail; } > after/a")?
+        let p = ready(folders(dir, "")?)?
+        assert p.removed == 1 && p.added == 8
+    }
+}
+
+test "changed lines are read from a patch by number" {
+    provide { Desk } {
+        let t = std.test.TempDir.new()?
+        defer t.close_quiet()
+        settle(t.path())
+        let dir = t.path()
+        write("$dir/config", "[diff]\n\tsuppressBlankEmpty = true\n")?
+        std.sys.Env.Test.set("GIT_CONFIG_GLOBAL", "$dir/config")
+        let _ = shell(dir, "mkdir git before after; printf '1\\n\\n3\\n-- 4\\n5\\n6\\n7\\nlast' > before/a; printf '0\\n1\\n\\n3\\n5\\n++ 6\\n7\\nend' > after/a; echo n > after/b; echo g > before/c")?
+        let d = Source.open(.Folders { before: "$dir/before", after: "$dir/after" }, "$dir/git")?.diff()?
+        let got: Vec<str> = []
+        for f in d.files { for h in f.hunks { got.push("${h.old.from},${h.old.to} ${h.new.from},${h.new.to}") } }
+        assert std.text.join(got, "; ") == "0,0 1,2; 4,5 4,4; 6,7 6,7; 8,9 8,9; 0,0 1,2; 1,2 0,0"
+    }
+}
+
 test "saved source can be read only by its owner" {
     provide { Desk } {
         let t = std.test.TempDir.new()?

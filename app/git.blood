@@ -60,15 +60,21 @@ pub fn run(program: str, args: [str], extra: [str]) -> str needs { std.sys.Proce
     let said = std.Vec.into_str_lossy(out.stderr.clone())
     if !told(out.status) {
         let first: Vec<str> = []
-        for a in args { if first.len() < 3 && a != "-C" && a != "-c" { first.push(a.clone()) } }
+        let value = false
+        for a in args {
+            let flag = a == "-C" || a == "-c"
+            if first.len() < 3 && !flag && !value { first.push(a.clone()) }
+            value = flag
+        }
         fail Stop { why: "$program ${std.text.join(first, " ")}: ${said.trim_view()}" }
     }
     if out.truncated { fail Stop { why: "$program printed more than Artery can read" } }
     std.Vec.into_str_lossy(out.stdout.clone())
 }
 
+/// Git can match lines differently with less context, so three lines keeps the counts the same as GitHub's.
 pub fn Repo.git_with(r: Repo, args: [str], extra: [str]) -> str needs { std.sys.Process, std.sys.Env } fails { Stop } {
-    let all: Vec<str> = ["-C", r.path.clone(), "-c", "core.quotePath=false", "-c", "core.hooksPath=/dev/null"]
+    let all: Vec<str> = ["-C", r.path.clone(), "-c", "core.quotePath=false", "-c", "core.hooksPath=/dev/null", "-c", "diff.context=3"]
     for a in args { all.push(a.clone()) }
     run("git", all, extra)?
 }
@@ -92,7 +98,7 @@ fn Repo.snapshot(r: Repo, scratch: str) -> str needs { std.sys.Process, std.sys.
 }
 
 pub fn Repo.commit(r: Repo, name: str) -> str needs { std.sys.Process, std.sys.Env } fails { Stop } {
-    r.ask(["rev-parse", "--verify", "--end-of-options", "$name^{commit}"])?
+    r.ask(["rev-parse", "--verify", "--end-of-options", "$name^{commit}"]) catch { _ => fail Stop { why: "no commit called $name in ${r.path}" } }
 }
 
 /// Lines of a file. Line n is at index n-1.
@@ -131,14 +137,51 @@ pub fn Source.open(s: Source, scratch: str) -> Opened needs { std.sys.Process, s
 
 fn number(s: str) -> u64 fails { Stop } { std.text.parse_u64(s) catch { _ => fail Stop { why: "git printed a number Artery cannot read: $s" } } }
 
-/// `12` or `12,3`, without its sign.
+/// The lines one side of a hunk covers, from `-12` or `+12,3`. Git names the line before when there are none.
 fn hunk_side(s: str) -> Run fails { Stop } {
     let body = s[1..s.len()].clone()
     let parts = std.text.split(body, ",")
     let at = number(parts[0])?
     let count = if parts.len() > 1 { number(parts[1])? } else { 1u64 }
-    Run { from: at, to: at + count }
+    let from = if count == 0 { at + 1 } else { at }
+    Run { from, to: from + count }
 }
+
+/// The changed lines in a patch. An empty side sits on the line before it.
+fn hunks(patch: str) -> Vec<Hunk> fails { Stop } {
+    let out: Vec<Hunk> = []
+    let old = NONE
+    let new = NONE
+    let a = 0u64
+    let b = 0u64
+    for line in std.text.split_views(patch, "\n") {
+        if a == old.to && b == new.to {
+            if !line.starts_with("@@ -") { continue }
+            let word = std.text.splitn(line.to_owned(), " ", 4)
+            old = hunk_side(word[1])?
+            new = hunk_side(word[2])?
+            a = old.from
+            b = new.from
+            continue
+        }
+        // Git's note about a missing last newline is not a line of the file.
+        if line.starts_with("\\") { continue }
+        let gone = line.starts_with("-")
+        let came = line.starts_with("+")
+        if !came { a += 1 }
+        if !gone { b += 1 }
+        if !gone && !came {
+            old.from = a
+            new.from = b
+            continue
+        }
+        let h = Hunk { old: side(old.from, a), new: side(new.from, b) }
+        if a - old.from + b - new.from == 1 { out.push(h) } else { out[out.len() - 1] = h }
+    }
+    out
+}
+
+fn side(from: u64, to: u64) -> Run { if from == to { Run { from: from - 1, to: from - 1 } } else { Run { from, to } } }
 
 pub struct Diff { files: Vec<File>, removed: u64, added: u64 }
 
@@ -166,17 +209,13 @@ pub fn Opened.diff(o: Opened) -> Diff needs { std.sys.Process, std.sys.Env } fai
     let added = 0u64
     for f in mut files {
         let args = vec(DIFF)
-        for x in ["-U0", o.base.clone(), o.head.clone(), "--"] { args.push(x.clone()) }
+        for x in ["--patch", o.base.clone(), o.head.clone(), "--"] { args.push(x.clone()) }
         if !f.old.is_empty() { args.push(":(top,literal)${f.old}") }
         if !f.new.is_empty() && f.new != f.old { args.push(":(top,literal)${f.new}") }
-        let raw = o.repo.git(args)?
-        for line in std.text.split_views(raw, "\n") {
-            if !line.starts_with("@@ -") { continue }
-            let word = std.text.splitn(line.to_owned(), " ", 4)
-            let h = Hunk { old: hunk_side(word[1])?, new: hunk_side(word[2])? }
+        f.hunks = hunks(o.repo.git(args)?)?
+        for h in f.hunks {
             removed += h.old.len()
             added += h.new.len()
-            f.hunks.push(h)
         }
     }
     let counted = vec(DIFF)
